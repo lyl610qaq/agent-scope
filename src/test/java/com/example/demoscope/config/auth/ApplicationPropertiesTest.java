@@ -28,6 +28,12 @@ class ApplicationPropertiesTest {
         Properties properties = loadProperties();
 
         assertEquals(
+                "${AGENTSCOPE_AUTH_ENABLED:true}",
+                properties.getProperty("agentscope.auth.enabled"));
+        assertEquals(
+                "${AGENTSCOPE_AUTH_ANONYMOUS_USER_ID:anonymous}",
+                properties.getProperty("agentscope.auth.anonymous-user-id"));
+        assertEquals(
                 "${AGENTSCOPE_RUOYI_TOKEN_NAME:Authorization}",
                 properties.getProperty("agentscope.auth.ruoyi.token-name"));
         assertTrue(properties.getProperty("spring.data.redis.host")

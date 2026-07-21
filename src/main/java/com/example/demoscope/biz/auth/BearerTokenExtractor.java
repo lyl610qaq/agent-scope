@@ -15,12 +15,15 @@ public class BearerTokenExtractor {
     }
 
     public String extract(HttpServletRequest request) {
-        String value = request.getHeader(tokenHeaderName);
-        if (!StringUtils.hasText(value)) {
+        return normalize(request.getHeader(tokenHeaderName));
+    }
+
+    public String normalize(String rawToken) {
+        if (!StringUtils.hasText(rawToken)) {
             throw new UnauthenticatedUserException("missing authentication token");
         }
 
-        String trimmed = value.trim();
+        String trimmed = rawToken.trim();
         if (trimmed.regionMatches(
                 true,
                 0,

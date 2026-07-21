@@ -1,8 +1,8 @@
 package com.example.demoscope.config.auth;
 
-import com.example.demoscope.biz.auth.AuthenticatedUserContext;
 import com.example.demoscope.biz.auth.BearerTokenExtractor;
-import com.example.demoscope.biz.auth.RuoyiSaTokenUserContext;
+import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.biz.auth.RuoyiCurrentUserProvider;
 import com.example.demoscope.common.ruoyi.SaTokenFacade;
 import com.example.demoscope.common.ruoyi.DefaultSaTokenFacade;
 import com.example.demoscope.common.ruoyi.RedissonSaTokenDao;
@@ -11,22 +11,29 @@ import cn.dev33.satoken.SaManager;
 import cn.dev33.satoken.config.SaTokenConfig;
 import cn.dev33.satoken.dao.SaTokenDao;
 import org.redisson.api.RedissonClient;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(
+        name = AuthConstants.AUTH_ENABLED_PROPERTY,
+        havingValue = "true",
+        matchIfMissing = true)
 public class RuoyiAuthConfig {
 
     @Bean
-    SaTokenConfig ruoyiSaTokenConfig(
-            @Value("${"
-                    + AuthConstants.RUOYI_TOKEN_NAME_PROPERTY
-                    + ":"
-                    + AuthConstants.DEFAULT_TOKEN_HEADER
-                    + "}") String tokenName) {
-        SaTokenConfig config = saTokenConfig(tokenName);
+    @ConditionalOnMissingBean(BearerTokenExtractor.class)
+    BearerTokenExtractor bearerTokenExtractor(AuthProperties properties) {
+        return new BearerTokenExtractor(
+                properties.getRuoyi().getTokenName());
+    }
+
+    @Bean
+    SaTokenConfig ruoyiSaTokenConfig(AuthProperties properties) {
+        SaTokenConfig config = saTokenConfig(
+                properties.getRuoyi().getTokenName());
         SaManager.setConfig(config);
         return config;
     }
@@ -48,11 +55,11 @@ public class RuoyiAuthConfig {
     }
 
     @Bean
-    @ConditionalOnMissingBean(AuthenticatedUserContext.class)
-    AuthenticatedUserContext authenticatedUserContext(
+    @ConditionalOnMissingBean(CurrentUserProvider.class)
+    CurrentUserProvider currentUserProvider(
             BearerTokenExtractor tokenExtractor,
             SaTokenFacade saTokenFacade) {
-        return new RuoyiSaTokenUserContext(tokenExtractor, saTokenFacade);
+        return new RuoyiCurrentUserProvider(tokenExtractor, saTokenFacade);
     }
 
     static SaTokenConfig saTokenConfig(String tokenName) {
