@@ -64,7 +64,7 @@ agentscope.memory.short-term.ttl=7d
 - `max-turns` 必须大于零。
 - `ttl` 必须是正时长。
 - 启动时校验配置，不把非法配置推迟到首个请求才暴露。
-- `/api/runtime/config` 返回 `authEnabled`。前端在关闭鉴权时不再要求或发送令牌。
+- `/api/config` 返回 `authEnabled`。前端在关闭鉴权时不再要求或发送令牌。
 
 ## 6. 组件与目录边界
 
@@ -89,7 +89,7 @@ agentscope.memory.short-term.ttl=7d
 - `AgentChatController`、`InterviewController` 继续保持薄 HTTP 转发，只解析请求、获取 `userId`、记录请求到达时间并调用 service。
 - `ChatWebSocketHandler`、`InterviewWebSocketHandler` 通过同一个 `CurrentUserProvider` 获取 `userId`，删除各自重复的 `requireUserId` 和令牌规范化代码。
 - service 负责编排多个 biz，不直接解析令牌，也不读取鉴权开关。
-- biz 只接收已经确定的 `userId`、`conversationId` 和 `requestAt`。
+- biz 只使用已经确定的 `userId`、`conversationId` 和入口捕获的 `requestAt`。实现复用项目现有的 ContextHolder 模式携带只读请求元数据，避免为了时间参数修改整条面试 AI 接口链。
 
 ### 6.3 公共 Redis
 
@@ -105,7 +105,7 @@ agentscope.memory.short-term.ttl=7d
 
 保留领域接口 `ShortTermMemoryStore`，新增 `RedisShortTermMemoryStore` 替换默认的 `InMemoryShortTermMemoryStore`。`MemoryOrchestrator` 仍负责记忆读取、长期记忆组合和写入编排，不暴露 Redis 细节。
 
-为了严格满足“以每一次请求时间为准”，HTTP/WebSocket 入口在收到请求时通过 `Clock` 记录一次 `requestAt`，并将它贯穿传给记忆准备与本轮写入。不能在响应结束后重新取当前时间替代该值。
+为了严格满足“以每一次请求时间为准”，HTTP/WebSocket 入口在收到请求时通过 `Clock` 记录一次 `requestAt`，并通过可嵌套且执行后自动恢复的 `RequestMetadataContextHolder` 贯穿记忆准备与本轮写入。非 HTTP 的直接 service 调用在 service 边界创建同结构的请求上下文作为兼容兜底。不能在响应结束后重新取当前时间替代该值。
 
 ## 7. 接口范围与身份流程
 
@@ -221,7 +221,7 @@ Redis 键 TTL 是空闲会话的物理回收兜底；Sorted Set 的 score 淘汰
 2. 保持 `spring.data.redis.*` 配置名称，避免重复维护 Redis 地址和凭据。
 3. 将 Redisson Bean 从鉴权配置迁移到公共配置后，Sa-Token DAO 继续注入同一个客户端。
 4. 默认短期记忆实现从内存切换为 Redis；旧的进程内数据不迁移。
-5. `ShortTermMemoryStore` 的领域边界保留，但接口需要显式接收 `requestAt`、`requestId` 和读取上限，以避免实现自行猜测时间语义。
+5. `ShortTermMemoryStore` 的领域边界保留；读取接口显式接收 `requestAt` 和读取上限，写入的 `MemoryTurn` 显式携带 `requestId` 与 `createdAt`，避免实现自行猜测时间语义。
 6. HTTP 与 WebSocket 的业务响应协议保持不变，仅补充统一的鉴权错误和服务不可用错误映射。
 7. 运行时配置新增 `authEnabled` 字段是向后兼容扩展。
 
