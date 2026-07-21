@@ -1,7 +1,13 @@
 package com.example.demoscope.testsupport;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.util.concurrent.TimeUnit;
+import org.redisson.api.Node;
+import org.redisson.api.NodesGroup;
 import org.redisson.api.RedissonClient;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -10,7 +16,12 @@ import org.springframework.context.annotation.Bean;
 public class TestRedissonConfig {
 
     @Bean
+    @SuppressWarnings("unchecked")
     RedissonClient testRedissonClient() {
-        return mock(RedissonClient.class);
+        RedissonClient client = mock(RedissonClient.class);
+        NodesGroup<Node> nodes = mock(NodesGroup.class);
+        when(client.getNodesGroup()).thenReturn(nodes);
+        when(nodes.pingAll(anyLong(), any(TimeUnit.class))).thenReturn(true);
+        return client;
     }
 }
