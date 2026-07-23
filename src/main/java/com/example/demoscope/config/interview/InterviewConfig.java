@@ -28,14 +28,15 @@ import com.example.demoscope.domain.interview.InterviewMemoryWriter;
 import com.example.demoscope.domain.interview.InterviewQuestionGenerator;
 import com.example.demoscope.domain.interview.InterviewReportGenerator;
 import com.example.demoscope.domain.interview.InterviewRepository;
+import com.example.demoscope.biz.tool.ToolCallingModelService;
 import com.example.demoscope.common.llm.InterviewAiJsonClient;
 import com.example.demoscope.common.jdbc.JdbcInterviewRepository;
 import com.example.demoscope.common.embedding.EmbeddingClient;
 import com.example.demoscope.domain.rag.KnowledgeRetriever;
-import com.example.demoscope.common.llm.ChatTextModel;
 import com.example.demoscope.biz.memory.LongTermMemoryPolicy;
 import com.example.demoscope.domain.memory.LongTermMemoryRepository;
 import com.example.demoscope.domain.memory.ShortTermMemoryStore;
+import com.example.demoscope.config.memory.ShortTermMemoryProperties;
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
@@ -43,12 +44,14 @@ import java.util.UUID;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.transaction.support.TransactionOperations;
 
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(ShortTermMemoryProperties.class)
 @ConditionalOnProperty(
         name = "agentscope.interview.enabled",
         havingValue = "true")
@@ -73,9 +76,9 @@ public class InterviewConfig {
 
     @Bean
     InterviewAiJsonClient interviewAiJsonClient(
-            ChatTextModel chatTextModel,
+            ToolCallingModelService toolCallingModelService,
             ObjectMapper objectMapper) {
-        return new InterviewAiJsonClient(chatTextModel, objectMapper);
+        return new InterviewAiJsonClient(toolCallingModelService, objectMapper);
     }
 
     @Bean
@@ -124,11 +127,15 @@ public class InterviewConfig {
     InterviewMemoryContextProvider interviewMemoryContextProvider(
             ShortTermMemoryStore shortTermMemoryStore,
             LongTermMemoryRepository longTermMemoryRepository,
-            EmbeddingClient embeddingClient) {
+            EmbeddingClient embeddingClient,
+            Clock clock,
+            ShortTermMemoryProperties properties) {
         return new InterviewMemoryContextProvider(
                 shortTermMemoryStore,
                 longTermMemoryRepository,
-                embeddingClient);
+                embeddingClient,
+                clock,
+                properties.getMaxTurns());
     }
 
     @Bean

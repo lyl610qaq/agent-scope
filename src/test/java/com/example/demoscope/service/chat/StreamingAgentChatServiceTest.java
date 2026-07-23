@@ -3,22 +3,31 @@ package com.example.demoscope.service.chat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.example.demoscope.biz.chat.PromptContextBuilder;
-import com.example.demoscope.common.llm.StreamingChatTextModel;
+import com.example.demoscope.biz.tool.ToolCallingModelService;
 import com.example.demoscope.common.llm.TokenUsageContext;
 import com.example.demoscope.common.llm.TokenUsageContextHolder;
+import com.example.demoscope.common.request.RequestMetadataContextHolder;
+import com.example.demoscope.common.tool.ToolCallContext;
 import com.example.demoscope.domain.memory.MemoryContext;
+import com.example.demoscope.domain.request.RequestMetadata;
 import com.example.demoscope.domain.rag.KnowledgeChunk;
 import com.example.demoscope.service.memory.MemoryOrchestrator;
 import java.util.ArrayList;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 class StreamingAgentChatServiceTest {
@@ -35,26 +44,42 @@ class StreamingAgentChatServiceTest {
         AtomicReference<String> systemPrompt = new AtomicReference<>();
         AtomicReference<String> userPrompt = new AtomicReference<>();
         AtomicReference<TokenUsageContext> tokenUsageContext = new AtomicReference<>();
-        StreamingChatTextModel model = new StreamingChatTextModel() {
-            @Override
-            public void generateStream(String system, String user, java.util.function.Consumer<String> onDelta) {
-                systemPrompt.set(system);
-                userPrompt.set(user);
-                tokenUsageContext.set(TokenUsageContextHolder.current());
-                onDelta.accept("hello");
-                onDelta.accept(" world");
-            }
-
-            @Override
-            public String generate(String systemPrompt, String userPrompt) {
-                throw new UnsupportedOperationException();
-            }
-        };
+        AtomicReference<RequestMetadata> prepareMetadata = new AtomicReference<>();
+        AtomicReference<RequestMetadata> recordMetadata = new AtomicReference<>();
+        when(orchestrator.prepare("user-42", "conversation-a", "question"))
+                .thenAnswer(invocation -> {
+                    prepareMetadata.set(RequestMetadataContextHolder.current()
+                            .orElseThrow());
+                    return new MemoryContext(
+                            List.of(),
+                            List.of(),
+                            List.of(new KnowledgeChunk(
+                                    "guide.md",
+                                    "AgentScope knowledge")));
+                });
+        org.mockito.Mockito.doAnswer(invocation -> {
+            recordMetadata.set(RequestMetadataContextHolder.current()
+                    .orElseThrow());
+            return null;
+        }).when(orchestrator).recordTurn(
+                "user-42", "conversation-a", "question", "hello world");
+        ToolCallingModelService model = mock(ToolCallingModelService.class);
+        when(model.generateStream(anyString(), anyString(), any(ToolCallContext.class), any()))
+                .thenAnswer(invocation -> {
+                    systemPrompt.set(invocation.getArgument(0));
+                    userPrompt.set(invocation.getArgument(1));
+                    tokenUsageContext.set(TokenUsageContextHolder.current());
+                    Consumer<String> onDelta = invocation.getArgument(3);
+                    onDelta.accept("hello");
+                    onDelta.accept(" world");
+                    return "hello world";
+                });
         StreamingAgentChatService service = new StreamingAgentChatService(
                 model,
                 orchestrator,
                 new PromptContextBuilder(),
-                "You are a helpful AI assistant.");
+                "You are a helpful AI assistant.",
+                fixedClock());
 
         List<String> deltas = new ArrayList<>();
         String answer = service.chat("user-42", "conversation-a", "question", deltas::add);
@@ -66,6 +91,13 @@ class StreamingAgentChatServiceTest {
         assertEquals("CHAT", tokenUsageContext.get().businessType());
         assertEquals("user-42", tokenUsageContext.get().userId());
         assertEquals("conversation-a", tokenUsageContext.get().conversationId());
+        assertEquals(prepareMetadata.get(), recordMetadata.get());
+        assertEquals(fixedClock().instant(), prepareMetadata.get().requestAt());
+        verify(model).generateStream(
+                eq("You are a helpful AI assistant."),
+                anyString(),
+                any(ToolCallContext.class),
+                any());
         verify(orchestrator).recordTurn("user-42", "conversation-a", "question", "hello world");
     }
 
@@ -74,23 +106,19 @@ class StreamingAgentChatServiceTest {
         MemoryOrchestrator orchestrator = mock(MemoryOrchestrator.class);
         when(orchestrator.prepare("user-42", "conversation-a", "question"))
                 .thenReturn(new MemoryContext(List.of(), List.of(), List.of()));
-        StreamingChatTextModel model = new StreamingChatTextModel() {
-            @Override
-            public void generateStream(String systemPrompt, String userPrompt, java.util.function.Consumer<String> onDelta) {
-                onDelta.accept("partial");
-                throw new IllegalStateException("model unavailable");
-            }
-
-            @Override
-            public String generate(String systemPrompt, String userPrompt) {
-                throw new UnsupportedOperationException();
-            }
-        };
+        ToolCallingModelService model = mock(ToolCallingModelService.class);
+        when(model.generateStream(anyString(), anyString(), any(ToolCallContext.class), any()))
+                .thenAnswer(invocation -> {
+                    Consumer<String> onDelta = invocation.getArgument(3);
+                    onDelta.accept("partial");
+                    throw new IllegalStateException("model unavailable");
+                });
         StreamingAgentChatService service = new StreamingAgentChatService(
                 model,
                 orchestrator,
                 new PromptContextBuilder(),
-                "You are a helpful AI assistant.");
+                "You are a helpful AI assistant.",
+                fixedClock());
 
         assertThrows(
                 IllegalStateException.class,
@@ -102,5 +130,11 @@ class StreamingAgentChatServiceTest {
                 anyString(),
                 anyString(),
                 anyString());
+    }
+
+    private Clock fixedClock() {
+        return Clock.fixed(
+                Instant.parse("2026-07-21T02:00:00Z"),
+                ZoneOffset.UTC);
     }
 }

@@ -1,0 +1,725 @@
+package com.example.demoscope.biz.tool;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.example.demoscope.common.llm.OpenAiChatCompletion;
+import com.example.demoscope.common.llm.OpenAiChatCompletionClient;
+import com.example.demoscope.common.llm.OpenAiChatMessage;
+import com.example.demoscope.common.llm.OpenAiToolCall;
+import com.example.demoscope.common.tool.FunctionTool;
+import com.example.demoscope.common.tool.FunctionToolDefinition;
+import com.example.demoscope.common.tool.ToolCallArguments;
+import com.example.demoscope.common.tool.ToolCallContext;
+import com.example.demoscope.common.tool.ToolCallEventSink;
+import com.example.demoscope.common.tool.ToolCallRecord;
+import com.example.demoscope.common.tool.ToolCallRecorder;
+import com.example.demoscope.common.tool.ToolCallResult;
+import com.example.demoscope.common.tool.ToolCallStatus;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.UUID;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.Test;
+
+class ToolCallingModelServiceTest {
+
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final Clock CLOCK = Clock.fixed(
+            Instant.parse("2026-07-07T01:02:03Z"),
+            ZoneOffset.UTC);
+    private static final String LIMIT_MESSAGE =
+            "当前无法在限定工具调用轮次内确认答案，请补充组件、业务范围或查询条件。";
+
+    @Test
+    void executesToolLoopAndReturnsFinalAnswerFromSecondModelCall() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "HashMap 来自第二轮模型回答。",
+                List.of()));
+        RecordingTool tool = RecordingTool.success(
+                "query_rag_knowledge",
+                ToolCallResult.success(
+                        "query_rag_knowledge",
+                        Map.of("sourceUrl", "https://example.test/hashmap"),
+                        1));
+        RecordingRecorder recorder = new RecordingRecorder();
+        List<String> events = new ArrayList<>();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                4);
+
+        String answer = service.generate(
+                "你是技术助手。",
+                "HashMap 扩容规则是什么？",
+                context(events));
+
+        assertThat(answer).isEqualTo("HashMap 来自第二轮模型回答。");
+        assertThat(events).containsExactly(
+                "started:query_rag_knowledge:正在调用 query_rag_knowledge",
+                "finished:query_rag_knowledge:SUCCESS:1");
+
+        assertThat(model.completeCalls).hasSize(2);
+        List<OpenAiChatMessage> firstMessages = model.completeCalls.get(0);
+        assertThat(firstMessages)
+                .extracting(OpenAiChatMessage::role)
+                .containsExactly("system", "user");
+        assertThat(firstMessages.get(0).content())
+                .contains("你是技术助手。")
+                .contains("你可以调用后端工具获取证据")
+                .contains("最终回答必须列出来源 URL、知识库来源或数据库查询依据");
+
+        List<OpenAiChatMessage> secondMessages = model.completeCalls.get(1);
+        assertThat(secondMessages)
+                .extracting(OpenAiChatMessage::role)
+                .containsExactly("system", "user", "assistant", "tool");
+        assertThat(secondMessages.get(2).toolCalls())
+                .containsExactly(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"));
+        OpenAiChatMessage toolMessage = secondMessages.get(3);
+        assertThat(toolMessage.toolCallId()).isEqualTo("call-1");
+        assertThat(toolMessage.name()).isEqualTo("query_rag_knowledge");
+        assertThat(readTree(toolMessage.content()).path("status").asText())
+                .isEqualTo("SUCCESS");
+
+        assertThat(tool.seenRawJson).isEqualTo("{\"query\":\"HashMap\"}");
+        assertThat(tool.seenJson.path("query").asText()).isEqualTo("HashMap");
+        assertThat(tool.seenContext.toolCallId()).isNotNull();
+
+        assertThat(recorder.records).hasSize(1);
+        ToolCallRecord record = recorder.records.get(0);
+        assertThat(record.id()).isEqualTo(tool.seenContext.toolCallId());
+        assertThat(record.toolName()).isEqualTo("query_rag_knowledge");
+        assertThat(record.businessType()).isEqualTo("INTERVIEW");
+        assertThat(record.userId()).isEqualTo("user-1");
+        assertThat(record.conversationId()).isEqualTo("conversation-1");
+        assertThat(record.businessId()).isEqualTo("biz-1");
+        assertThat(record.rawArgumentsJson()).isEqualTo("{\"query\":\"HashMap\"}");
+        assertThat(record.rawResultJson()).contains("\"status\":\"SUCCESS\"");
+        assertThat(record.status()).isEqualTo(ToolCallStatus.SUCCESS);
+        assertThat(record.createdAt()).isEqualTo(CLOCK.instant());
+    }
+
+    @Test
+    void returnsClarificationWhenMaxRoundsAreExhausted() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                "不要使用这段猜测",
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(RecordingTool.success(
+                        "query_rag_knowledge",
+                        ToolCallResult.success("query_rag_knowledge", Map.of("ok", true), 1)))),
+                new RecordingRecorder(),
+                1);
+
+        String answer = service.generate("system", "user", ToolCallContext.unknown());
+
+        assertThat(answer).isEqualTo(LIMIT_MESSAGE);
+        assertThat(answer).doesNotContain("猜测");
+        assertThat(model.completeCalls).hasSize(1);
+    }
+
+    @Test
+    void streamsFinalAnswerAfterNonStreamingToolLoop() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "这段最终内容来自已完成的模型响应",
+                List.of()));
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(RecordingTool.success(
+                        "query_rag_knowledge",
+                        ToolCallResult.success("query_rag_knowledge", Map.of("ok", true), 1)))),
+                new RecordingRecorder(),
+                4);
+        List<String> deltas = new ArrayList<>();
+
+        String answer = service.generateStream(
+                "system",
+                "user",
+                ToolCallContext.unknown(),
+                deltas::add);
+
+        assertThat(answer).isEqualTo("这段最终内容来自已完成的模型响应");
+        assertThat(deltas).containsExactly("这段最终内容来自已完成的模型响应");
+        assertThat(model.completeCalls).hasSize(2);
+        assertThat(model.streamCalls).isEmpty();
+    }
+
+    @Test
+    void streamsFinalCompletionWithoutSecondModelCallWhenNoToolCallsRemain() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                "最终回答来自已经完成的模型响应。",
+                List.of()));
+        model.streamDeltas.add("不应二次生成");
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of()),
+                new RecordingRecorder(),
+                4);
+        List<String> deltas = new ArrayList<>();
+
+        String answer = service.generateStream(
+                "system",
+                "user",
+                ToolCallContext.unknown(),
+                deltas::add);
+
+        assertThat(answer).isEqualTo("最终回答来自已经完成的模型响应。");
+        assertThat(deltas).containsExactly("最终回答来自已经完成的模型响应。");
+        assertThat(model.completeCalls).hasSize(1);
+        assertThat(model.streamCalls).isEmpty();
+    }
+
+    @Test
+    void malformedToolArgumentsDoNotEmitToolEventsOrInvokeTool() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\""))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "模型根据失败结果继续回答。",
+                List.of()));
+        RecordingTool tool = RecordingTool.success(
+                "query_rag_knowledge",
+                ToolCallResult.success("query_rag_knowledge", Map.of("unused", true), 1));
+        RecordingRecorder recorder = new RecordingRecorder();
+        List<String> events = new ArrayList<>();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                4);
+
+        String answer = service.generate("system", "user", context(events));
+
+        assertThat(answer).isEqualTo("模型根据失败结果继续回答。");
+        assertThat(events).isEmpty();
+        assertThat(tool.seenContext).isNull();
+        assertThat(recorder.records).singleElement().satisfies(record -> {
+            assertThat(record.toolName()).isEqualTo("query_rag_knowledge");
+            assertThat(record.status()).isEqualTo(ToolCallStatus.FAILED);
+        });
+        assertThat(readTree(model.completeCalls.get(1).get(3).content()).path("status").asText())
+                .isEqualTo("FAILED");
+    }
+
+    @Test
+    void recordsFailuresAndFeedsFailedResultsBackWithoutInterruptingLoop() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(
+                        new OpenAiToolCall(
+                                "call-1",
+                                "bad_args_tool",
+                                "{\"password\":\"p@ssw0rd\""),
+                        new OpenAiToolCall(
+                                "call-2",
+                                "throwing_tool",
+                                "{\"apiKey\":\"secret-key\",\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "失败信息已回填，继续由模型总结。",
+                List.of()));
+        RecordingRecorder recorder = new RecordingRecorder();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(
+                        RecordingTool.success(
+                                "bad_args_tool",
+                                ToolCallResult.success("bad_args_tool", Map.of("unused", true), 1)),
+                        RecordingTool.throwing(
+                                "throwing_tool",
+                                new IllegalStateException("Authorization: Bearer secret-token")))),
+                recorder,
+                4);
+
+        String answer = service.generate(
+                "system",
+                "user",
+                ToolCallContext.unknown());
+
+        assertThat(answer).isEqualTo("失败信息已回填，继续由模型总结。");
+        assertThat(recorder.records)
+                .extracting(ToolCallRecord::status)
+                .containsExactly(ToolCallStatus.FAILED, ToolCallStatus.FAILED);
+        assertThat(recorder.records.get(0).rawArgumentsJson())
+                .doesNotContain("p@ssw0rd")
+                .contains("[REDACTED]");
+        assertThat(recorder.records.get(0).errorMessage())
+                .doesNotContain("p@ssw0rd");
+        assertThat(recorder.records.get(1).rawArgumentsJson())
+                .doesNotContain("secret-key")
+                .contains("[REDACTED]");
+        assertThat(recorder.records.get(1).errorMessage())
+                .doesNotContain("secret-token")
+                .contains("[REDACTED]");
+
+        List<OpenAiChatMessage> secondMessages = model.completeCalls.get(1);
+        assertThat(secondMessages)
+                .extracting(OpenAiChatMessage::role)
+                .containsExactly("system", "user", "assistant", "tool", "tool");
+        assertThat(readTree(secondMessages.get(3).content()).path("status").asText())
+                .isEqualTo("FAILED");
+        assertThat(readTree(secondMessages.get(4).content()).path("status").asText())
+                .isEqualTo("FAILED");
+    }
+
+    @Test
+    void recorderFailureDoesNotInterruptToolLoopAndStillFinishesEvent() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "审计失败不影响最终回答。",
+                List.of()));
+        List<String> events = new ArrayList<>();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(RecordingTool.success(
+                        "query_rag_knowledge",
+                        ToolCallResult.success(
+                                "query_rag_knowledge",
+                                Map.of("sourceUrl", "https://example.test/hashmap"),
+                                1)))),
+                new ThrowingRecorder(),
+                4);
+
+        String answer = service.generate("system", "user", context(events));
+
+        assertThat(answer).isEqualTo("审计失败不影响最终回答。");
+        assertThat(events).containsExactly(
+                "started:query_rag_knowledge:正在调用 query_rag_knowledge",
+                "finished:query_rag_knowledge:SUCCESS:1");
+        List<OpenAiChatMessage> secondMessages = model.completeCalls.get(1);
+        assertThat(secondMessages)
+                .extracting(OpenAiChatMessage::role)
+                .containsExactly("system", "user", "assistant", "tool");
+        assertThat(readTree(secondMessages.get(3).content()).path("status").asText())
+                .isEqualTo("SUCCESS");
+    }
+
+    @Test
+    void eventSinkFailureDoesNotInterruptToolLoop() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "事件发送失败不影响最终回答。",
+                List.of()));
+        RecordingTool tool = RecordingTool.success(
+                "query_rag_knowledge",
+                ToolCallResult.success(
+                        "query_rag_knowledge",
+                        Map.of("sourceUrl", "https://example.test/hashmap"),
+                        1));
+        RecordingRecorder recorder = new RecordingRecorder();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                4);
+        ToolCallEventSink throwingSink = new ToolCallEventSink() {
+            @Override
+            public void started(String toolName, String message) {
+                throw new IllegalStateException("websocket disconnected");
+            }
+
+            @Override
+            public void finished(String toolName, ToolCallStatus status, int evidenceCount) {
+                throw new IllegalStateException("websocket disconnected");
+            }
+        };
+
+        String answer = service.generate(
+                "system",
+                "user",
+                new ToolCallContext(
+                        "user-1",
+                        "conversation-1",
+                        "CHAT",
+                        null,
+                        throwingSink));
+
+        assertThat(answer).isEqualTo("事件发送失败不影响最终回答。");
+        assertThat(tool.seenContext).isNotNull();
+        assertThat(recorder.records).singleElement().satisfies(record ->
+                assertThat(record.status()).isEqualTo(ToolCallStatus.SUCCESS));
+        List<OpenAiChatMessage> secondMessages = model.completeCalls.get(1);
+        assertThat(readTree(secondMessages.get(3).content()).path("status").asText())
+                .isEqualTo("SUCCESS");
+    }
+
+    @Test
+    void uncheckedIoFromEventSinkEscapesAndDoesNotRecordToolCall() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        RecordingTool tool = RecordingTool.success(
+                "query_rag_knowledge",
+                ToolCallResult.success("query_rag_knowledge", Map.of("ok", true), 1));
+        RecordingRecorder recorder = new RecordingRecorder();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                4);
+        ToolCallEventSink throwingSink = new ToolCallEventSink() {
+            @Override
+            public void started(String toolName, String message) {
+                throw new UncheckedIOException(new IOException("websocket closed"));
+            }
+
+            @Override
+            public void finished(String toolName, ToolCallStatus status, int evidenceCount) {
+            }
+        };
+
+        assertThatThrownBy(() -> service.generate(
+                "system",
+                "user",
+                new ToolCallContext(
+                        "user-1",
+                        "conversation-1",
+                        "CHAT",
+                        null,
+                        throwingSink)))
+                .isInstanceOf(UncheckedIOException.class)
+                .hasCauseInstanceOf(IOException.class);
+
+        assertThat(tool.seenContext).isNull();
+        assertThat(recorder.records).isEmpty();
+    }
+
+    @Test
+    void emitsToolCallIdWithStartedAndFinishedEvents() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "带事件编号的回答。",
+                List.of()));
+        RecordingTool tool = RecordingTool.success(
+                "query_rag_knowledge",
+                ToolCallResult.success("query_rag_knowledge", Map.of("ok", true), 1));
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                new RecordingRecorder(),
+                4);
+        List<String> events = new ArrayList<>();
+        ToolCallEventSink eventSink = new ToolCallEventSink() {
+            @Override
+            public void started(String toolName, String message) {
+                events.add("legacy-started");
+            }
+
+            @Override
+            public void finished(String toolName, ToolCallStatus status, int evidenceCount) {
+                events.add("legacy-finished");
+            }
+
+            @Override
+            public void started(UUID toolCallId, String toolName, String message) {
+                events.add("started:" + toolCallId + ":" + toolName);
+            }
+
+            @Override
+            public void finished(
+                    UUID toolCallId,
+                    String toolName,
+                    ToolCallStatus status,
+                    int evidenceCount) {
+                events.add("finished:" + toolCallId + ":" + toolName + ":" + status);
+            }
+        };
+
+        String answer = service.generate(
+                "system",
+                "user",
+                new ToolCallContext("user-1", "conversation-1", "CHAT", null, eventSink));
+
+        assertThat(answer).isEqualTo("带事件编号的回答。");
+        UUID toolCallId = tool.seenContext.toolCallId();
+        assertThat(events).containsExactly(
+                "started:" + toolCallId + ":query_rag_knowledge",
+                "finished:" + toolCallId + ":query_rag_knowledge:SUCCESS");
+    }
+
+    @Test
+    void redactsSensitiveToolResultBeforeSendingItBackToModel() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "模型只看到去敏工具结果。",
+                List.of()));
+        RecordingRecorder recorder = new RecordingRecorder();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(RecordingTool.success(
+                        "query_rag_knowledge",
+                        ToolCallResult.success(
+                                "query_rag_knowledge",
+                                Map.of(
+                                        "answer", "HashMap",
+                                        "apiKey", "tool-secret-key",
+                                        "nested", Map.of("token", "tool-secret-token")),
+                                1)))),
+                recorder,
+                4);
+
+        String answer = service.generate("system", "user", ToolCallContext.unknown());
+
+        assertThat(answer).isEqualTo("模型只看到去敏工具结果。");
+        String toolContent = model.completeCalls.get(1).get(3).content();
+        assertThat(toolContent)
+                .contains("[REDACTED]")
+                .doesNotContain("tool-secret-key")
+                .doesNotContain("tool-secret-token");
+        assertThat(readTree(toolContent).path("payload").path("answer").asText())
+                .isEqualTo("HashMap");
+        assertThat(recorder.records).singleElement().satisfies(record ->
+                assertThat(record.rawResultJson())
+                        .contains("[REDACTED]")
+                        .doesNotContain("tool-secret-key")
+                        .doesNotContain("tool-secret-token"));
+    }
+
+    private static ToolCallingModelService service(
+            FakeModel model,
+            FunctionToolRegistry registry,
+            ToolCallRecorder recorder,
+            int maxRounds) {
+        return new ToolCallingModelService(
+                model,
+                registry,
+                recorder,
+                new ToolCallingPromptPolicy(),
+                OBJECT_MAPPER,
+                CLOCK,
+                maxRounds);
+    }
+
+    private static ToolCallContext context(List<String> events) {
+        ToolCallEventSink eventSink = new ToolCallEventSink() {
+            @Override
+            public void started(String toolName, String message) {
+                events.add("started:" + toolName + ":" + message);
+            }
+
+            @Override
+            public void finished(String toolName, ToolCallStatus status, int evidenceCount) {
+                events.add("finished:" + toolName + ":" + status + ":" + evidenceCount);
+            }
+        };
+        return new ToolCallContext(
+                "user-1",
+                "conversation-1",
+                "INTERVIEW",
+                "biz-1",
+                eventSink);
+    }
+
+    private static JsonNode readTree(String json) {
+        try {
+            return OBJECT_MAPPER.readTree(json);
+        }
+        catch (Exception exception) {
+            throw new AssertionError(exception);
+        }
+    }
+
+    private static final class FakeModel implements OpenAiChatCompletionClient {
+
+        private final Queue<OpenAiChatCompletion> completions = new ArrayDeque<>();
+        private final List<List<OpenAiChatMessage>> completeCalls = new ArrayList<>();
+        private final List<List<OpenAiChatMessage>> streamCalls = new ArrayList<>();
+        private final List<String> streamDeltas = new ArrayList<>();
+
+        void enqueueComplete(OpenAiChatCompletion completion) {
+            completions.add(completion);
+        }
+
+        @Override
+        public OpenAiChatCompletion complete(
+                List<OpenAiChatMessage> messages,
+                List<FunctionToolDefinition> tools) {
+            completeCalls.add(List.copyOf(messages));
+            return completions.remove();
+        }
+
+        @Override
+        public void completeStream(
+                List<OpenAiChatMessage> messages,
+                Consumer<String> onDelta) {
+            streamCalls.add(List.copyOf(messages));
+            streamDeltas.forEach(onDelta);
+        }
+    }
+
+    private static final class FakeRegistry implements FunctionToolRegistry {
+
+        private final Map<String, FunctionTool> tools = new LinkedHashMap<>();
+        private final List<FunctionToolDefinition> definitions;
+
+        FakeRegistry(List<FunctionTool> tools) {
+            tools.forEach(tool -> this.tools.put(tool.name(), tool));
+            this.definitions = tools.stream()
+                    .map(FunctionTool::definition)
+                    .toList();
+        }
+
+        @Override
+        public FunctionTool findRequired(String name) {
+            FunctionTool tool = tools.get(name);
+            if (tool == null) {
+                throw new IllegalArgumentException("unknown function tool: " + name);
+            }
+            return tool;
+        }
+
+        @Override
+        public List<FunctionToolDefinition> definitions() {
+            return definitions;
+        }
+    }
+
+    private static final class RecordingTool implements FunctionTool {
+
+        private final FunctionToolDefinition definition;
+        private final ToolCallResult result;
+        private final RuntimeException exception;
+        private String seenRawJson;
+        private JsonNode seenJson;
+        private ToolCallContext seenContext;
+
+        private RecordingTool(
+                String name,
+                ToolCallResult result,
+                RuntimeException exception) {
+            this.definition = new FunctionToolDefinition(name, "test", Map.of("type", "object"));
+            this.result = result;
+            this.exception = exception;
+        }
+
+        static RecordingTool success(String name, ToolCallResult result) {
+            return new RecordingTool(name, result, null);
+        }
+
+        static RecordingTool throwing(String name, RuntimeException exception) {
+            return new RecordingTool(name, null, exception);
+        }
+
+        @Override
+        public FunctionToolDefinition definition() {
+            return definition;
+        }
+
+        @Override
+        public ToolCallResult execute(
+                ToolCallArguments arguments,
+                ToolCallContext context) {
+            seenRawJson = arguments.rawJson();
+            seenJson = arguments.json();
+            seenContext = context;
+            if (exception != null) {
+                throw exception;
+            }
+            return result;
+        }
+    }
+
+    private static final class RecordingRecorder implements ToolCallRecorder {
+
+        private final List<ToolCallRecord> records = new ArrayList<>();
+
+        @Override
+        public void record(ToolCallRecord record) {
+            records.add(record);
+        }
+    }
+
+    private static final class ThrowingRecorder implements ToolCallRecorder {
+
+        @Override
+        public void record(ToolCallRecord record) {
+            throw new IllegalStateException("audit database unavailable");
+        }
+    }
+}

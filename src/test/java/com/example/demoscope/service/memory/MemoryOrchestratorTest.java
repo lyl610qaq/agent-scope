@@ -1,6 +1,7 @@
 package com.example.demoscope.service.memory;
 
 import com.example.demoscope.common.embedding.EmbeddingClient;
+import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.domain.rag.KnowledgeChunk;
 import com.example.demoscope.domain.rag.KnowledgeRetriever;
 import com.example.demoscope.domain.rag.SemanticQuery;
@@ -14,6 +15,7 @@ import com.example.demoscope.domain.memory.LongTermMemoryRepository;
 import com.example.demoscope.domain.memory.MemoryContext;
 import com.example.demoscope.domain.memory.MemoryTurn;
 import com.example.demoscope.domain.memory.ShortTermMemoryStore;
+import com.example.demoscope.domain.request.RequestMetadata;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -29,6 +31,9 @@ import org.junit.jupiter.api.Test;
 
 class MemoryOrchestratorTest {
 
+    private static final Instant REQUEST_AT =
+            Instant.parse("2026-07-21T02:00:00Z");
+
     @Test
     void preparesContextUsingAuthenticatedUserId() {
         CapturingShortTermStore shortTerm = new CapturingShortTermStore();
@@ -40,6 +45,7 @@ class MemoryOrchestratorTest {
                 turn -> List.of(),
                 new LongTermMemoryPolicy(),
                 input -> new float[] {0.1f},
+                10,
                 fixedClock());
 
         orchestrator.prepare("user-42", "conversation-a", "favorite language?");
@@ -66,6 +72,7 @@ class MemoryOrchestratorTest {
                 ignored -> List.of(),
                 new LongTermMemoryPolicy(),
                 input -> new float[] {0.1f},
+                10,
                 fixedClock());
 
         MemoryContext context = orchestrator.prepare("user-42", "conversation-a", "question");
@@ -95,6 +102,7 @@ class MemoryOrchestratorTest {
                 extractor,
                 new LongTermMemoryPolicy(),
                 input -> new float[] {0.1f},
+                10,
                 fixedClock());
 
         orchestrator.recordTurn("user-42", "conversation-a", "hello", "hello");
@@ -128,6 +136,7 @@ class MemoryOrchestratorTest {
                 turn -> List.of(),
                 new LongTermMemoryPolicy(),
                 embeddingClient,
+                10,
                 fixedClock());
 
         orchestrator.prepare("user-42", "conversation-a", "question");
@@ -150,6 +159,7 @@ class MemoryOrchestratorTest {
                 input -> {
                     throw new IllegalStateException("embedding unavailable");
                 },
+                10,
                 fixedClock());
 
         MemoryContext context = orchestrator.prepare(
@@ -160,6 +170,42 @@ class MemoryOrchestratorTest {
         assertEquals(List.of(turn), context.shortTermTurns());
         assertEquals(List.of(), context.longTermMemories());
         assertEquals(List.of(), context.knowledgeChunks());
+    }
+
+    @Test
+    void usesCurrentRequestMetadataForReadAndWrite() {
+        CapturingShortTermStore shortTerm = new CapturingShortTermStore();
+        MemoryOrchestrator orchestrator = new MemoryOrchestrator(
+                shortTerm,
+                new CapturingLongTermRepository(),
+                query -> List.of(),
+                turn -> List.of(),
+                new LongTermMemoryPolicy(),
+                input -> new float[] {0.1f},
+                10,
+                fixedClock());
+
+        RequestMetadataContextHolder.runWithContext(
+                new RequestMetadata("request-42", REQUEST_AT),
+                () -> {
+                    orchestrator.prepare(
+                            "user-42",
+                            "conversation-a",
+                            "question");
+                    orchestrator.recordTurn(
+                            "user-42",
+                            "conversation-a",
+                            "question",
+                            "answer");
+                });
+
+        assertEquals(REQUEST_AT, shortTerm.lastRequestAt);
+        assertEquals(10, shortTerm.lastMaxTurns);
+        MemoryTurn appended = shortTerm.turns.get(0);
+        assertEquals("request-42", appended.requestId());
+        assertEquals(REQUEST_AT, appended.createdAt());
+        assertEquals("question", appended.userMessage());
+        assertEquals("answer", appended.assistantMessage());
     }
 
     private Clock fixedClock() {
@@ -178,7 +224,11 @@ class MemoryOrchestratorTest {
         }
 
         @Override
-        public List<MemoryTurn> recent(String userId, String conversationId) {
+        public List<MemoryTurn> recent(
+                String userId,
+                String conversationId,
+                Instant requestAt,
+                int maxTurns) {
             return turns;
         }
     }
@@ -187,6 +237,8 @@ class MemoryOrchestratorTest {
         private final List<MemoryTurn> turns = new ArrayList<>();
         private String lastUserId;
         private String lastConversationId;
+        private Instant lastRequestAt;
+        private int lastMaxTurns;
 
         @Override
         public void append(String userId, String conversationId, MemoryTurn turn) {
@@ -196,7 +248,13 @@ class MemoryOrchestratorTest {
         }
 
         @Override
-        public List<MemoryTurn> recent(String userId, String conversationId) {
+        public List<MemoryTurn> recent(
+                String userId,
+                String conversationId,
+                Instant requestAt,
+                int maxTurns) {
+            this.lastRequestAt = requestAt;
+            this.lastMaxTurns = maxTurns;
             this.lastUserId = userId;
             this.lastConversationId = conversationId;
             return List.copyOf(turns);

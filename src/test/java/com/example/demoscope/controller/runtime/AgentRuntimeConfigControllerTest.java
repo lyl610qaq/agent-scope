@@ -48,6 +48,7 @@ class AgentRuntimeConfigControllerTest {
                 .andExpect(jsonPath("$.modelName").value("Pro/zai-org/GLM-4.7"))
                 .andExpect(jsonPath("$.baseUrl").value("https://api.siliconflow.cn/v1"))
                 .andExpect(jsonPath("$.apiKeyConfigured").value(true))
+                .andExpect(jsonPath("$.authEnabled").value(true))
                 .andExpect(jsonPath("$.knowledge.vectorTopK").value(30))
                 .andExpect(jsonPath("$.knowledge.finalTopN").value(6))
                 .andExpect(jsonPath("$.knowledge.minScore").value(0.70))

@@ -1,7 +1,7 @@
 package com.example.demoscope.controller.interview;
 
 import com.example.demoscope.testsupport.interview.MutableInterviewRepository;
-import com.example.demoscope.biz.auth.AuthenticatedUserContext;
+import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
 import com.example.demoscope.biz.interview.AgenticInterviewAnswerEvaluator;
 import com.example.demoscope.biz.interview.AgenticInterviewQuestionGenerator;
@@ -30,7 +30,7 @@ import com.example.demoscope.domain.rag.SemanticQuery;
 import com.example.demoscope.domain.memory.LongTermMemory;
 import com.example.demoscope.domain.memory.LongTermMemoryCandidate;
 import com.example.demoscope.domain.memory.LongTermMemoryRepository;
-import com.example.demoscope.common.memory.InMemoryShortTermMemoryStore;
+import com.example.demoscope.testsupport.memory.EmptyShortTermMemoryStore;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -104,7 +104,10 @@ class AgenticAuthenticatedInterviewFlowTest {
                 5,
                 2);
         mockMvc = MockMvcBuilders.standaloneSetup(
-                        new InterviewController(service, new TokenUserContext()))
+                        new InterviewController(
+                                service,
+                                new TokenUserContext(),
+                                Clock.systemUTC()))
                 .build();
     }
 
@@ -382,7 +385,7 @@ class AgenticAuthenticatedInterviewFlowTest {
 
         private EmptyMemoryProvider() {
             super(
-                    new InMemoryShortTermMemoryStore(3),
+                    new EmptyShortTermMemoryStore(),
                     new LongTermMemoryRepository() {
                         @Override
                         public List<LongTermMemory> findRelevant(
@@ -398,16 +401,27 @@ class AgenticAuthenticatedInterviewFlowTest {
                                 LongTermMemoryCandidate candidate) {
                         }
                     },
-                    input -> new float[] {0.1f});
+                    input -> new float[] {0.1f},
+                    Clock.systemUTC(),
+                    3);
         }
     }
 
     private static final class TokenUserContext
-            implements AuthenticatedUserContext {
+            implements CurrentUserProvider {
 
         @Override
         public String requireUserId(HttpServletRequest request) {
             if (TOKEN.equals(request.getHeader("Authorization"))) {
+                return "user-42";
+            }
+            throw new UnauthenticatedUserException(
+                    "invalid authentication token");
+        }
+
+        @Override
+        public String requireUserId(String rawToken) {
+            if (TOKEN.equals(rawToken)) {
                 return "user-42";
             }
             throw new UnauthenticatedUserException(

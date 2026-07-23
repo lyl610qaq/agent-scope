@@ -1,0 +1,384 @@
+package com.example.demoscope.biz.tool;
+
+import com.example.demoscope.common.llm.OpenAiChatCompletion;
+import com.example.demoscope.common.llm.OpenAiChatCompletionClient;
+import com.example.demoscope.common.llm.OpenAiChatMessage;
+import com.example.demoscope.common.llm.OpenAiToolCall;
+import com.example.demoscope.common.tool.FunctionTool;
+import com.example.demoscope.common.tool.SensitiveJsonSanitizer;
+import com.example.demoscope.common.tool.ToolCallArguments;
+import com.example.demoscope.common.tool.ToolCallContext;
+import com.example.demoscope.common.tool.ToolCallRecord;
+import com.example.demoscope.common.tool.ToolCallRecorder;
+import com.example.demoscope.common.tool.ToolCallResult;
+import com.example.demoscope.common.tool.ToolCallEventSink;
+import com.example.demoscope.common.tool.ToolCallStatus;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.UncheckedIOException;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public final class ToolCallingModelService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ToolCallingModelService.class);
+
+    public static final String MAX_ROUNDS_CLARIFICATION =
+            "当前无法在限定工具调用轮次内确认答案，请补充组件、业务范围或查询条件。";
+
+    private static final String INVALID_ARGUMENTS_MESSAGE = "工具参数 JSON 无法解析。";
+
+    private final OpenAiChatCompletionClient model;
+    private final FunctionToolRegistry registry;
+    private final ToolCallRecorder recorder;
+    private final ToolCallingPromptPolicy promptPolicy;
+    private final ObjectMapper objectMapper;
+    private final Clock clock;
+    private final int maxRounds;
+    private final SensitiveJsonSanitizer sanitizer;
+
+    public ToolCallingModelService(
+            OpenAiChatCompletionClient model,
+            FunctionToolRegistry registry,
+            ToolCallRecorder recorder,
+            ToolCallingPromptPolicy promptPolicy,
+            ObjectMapper objectMapper,
+            Clock clock,
+            int maxRounds) {
+        this.model = Objects.requireNonNull(model, "model");
+        this.registry = Objects.requireNonNull(registry, "registry");
+        this.recorder = Objects.requireNonNull(recorder, "recorder");
+        this.promptPolicy = Objects.requireNonNull(promptPolicy, "promptPolicy");
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        if (maxRounds <= 0) {
+            throw new IllegalArgumentException("maxRounds must be positive");
+        }
+        this.maxRounds = maxRounds;
+        this.sanitizer = new SensitiveJsonSanitizer(objectMapper);
+    }
+
+    public String generate(
+            String systemPrompt,
+            String userPrompt,
+            ToolCallContext context) {
+        List<OpenAiChatMessage> messages = initialMessages(systemPrompt, userPrompt);
+        ToolCallContext safeContext = safeContext(context);
+
+        for (int round = 0; round < maxRounds; round++) {
+            OpenAiChatCompletion completion = model.complete(messages, registry.definitions());
+            if (completion.toolCalls().isEmpty()) {
+                return completion.content() == null ? "" : completion.content();
+            }
+            appendToolResults(messages, completion, safeContext);
+        }
+
+        return MAX_ROUNDS_CLARIFICATION;
+    }
+
+    public String generateStream(
+            String systemPrompt,
+            String userPrompt,
+            ToolCallContext context,
+            Consumer<String> onDelta) {
+        Objects.requireNonNull(onDelta, "onDelta");
+        List<OpenAiChatMessage> messages = initialMessages(systemPrompt, userPrompt);
+        ToolCallContext safeContext = safeContext(context);
+
+        for (int round = 0; round < maxRounds; round++) {
+            OpenAiChatCompletion completion = model.complete(messages, registry.definitions());
+            if (completion.toolCalls().isEmpty()) {
+                return emitCompletionContent(completion, onDelta);
+            }
+            appendToolResults(messages, completion, safeContext);
+        }
+
+        onDelta.accept(MAX_ROUNDS_CLARIFICATION);
+        return MAX_ROUNDS_CLARIFICATION;
+    }
+
+    private List<OpenAiChatMessage> initialMessages(
+            String systemPrompt,
+            String userPrompt) {
+        List<OpenAiChatMessage> messages = new ArrayList<>();
+        messages.add(OpenAiChatMessage.system(promptPolicy.apply(systemPrompt)));
+        messages.add(OpenAiChatMessage.user(userPrompt));
+        return messages;
+    }
+
+    private void appendToolResults(
+            List<OpenAiChatMessage> messages,
+            OpenAiChatCompletion completion,
+            ToolCallContext context) {
+        messages.add(OpenAiChatMessage.assistant(completion.content(), completion.toolCalls()));
+        for (OpenAiToolCall call : completion.toolCalls()) {
+            ToolCallResult result = executeToolCall(call, context);
+            messages.add(OpenAiChatMessage.tool(
+                    call.id(),
+                    call.functionName(),
+                    sanitizedResultJson(result)));
+        }
+    }
+
+    private ToolCallResult executeToolCall(
+            OpenAiToolCall call,
+            ToolCallContext context) {
+        UUID toolCallId = UUID.randomUUID();
+        Instant createdAt = clock.instant();
+        long startedNanos = System.nanoTime();
+        String toolName = call.functionName();
+        context = withBestEffortEventSink(context, toolCallId);
+        ToolCallResult result;
+        boolean toolStarted = false;
+
+        try {
+            FunctionTool tool = registry.findRequired(call.functionName());
+            toolName = tool.name();
+            JsonNode parsedArguments = parseArguments(call.argumentsJson());
+            context.eventSink().started(toolName, "正在调用 " + toolName);
+            toolStarted = true;
+            result = executeResolvedTool(tool, call, parsedArguments, context, toolCallId);
+        }
+        catch (InvalidToolArgumentsException exception) {
+            result = ToolCallResult.failed(toolName, INVALID_ARGUMENTS_MESSAGE);
+        }
+        catch (UncheckedIOException exception) {
+            throw exception;
+        }
+        catch (RuntimeException exception) {
+            result = ToolCallResult.failed(toolName, safeFailureMessage(exception));
+        }
+
+        recordToolCallSafely(
+                toolCallId,
+                toolName,
+                context,
+                call.argumentsJson(),
+                result,
+                durationMsSince(startedNanos),
+                createdAt);
+        if (toolStarted) {
+            context.eventSink().finished(toolName, result.status(), result.evidenceCount());
+        }
+        return result;
+    }
+
+    private ToolCallContext withBestEffortEventSink(
+            ToolCallContext context,
+            UUID toolCallId) {
+        ToolCallEventSink delegate = context.eventSink();
+        ToolCallEventSink bestEffort = new ToolCallEventSink() {
+            @Override
+            public void started(String toolName, String message) {
+                started(toolCallId, toolName, message);
+            }
+
+            @Override
+            public void finished(
+                    String toolName,
+                    ToolCallStatus status,
+                    int evidenceCount) {
+                finished(toolCallId, toolName, status, evidenceCount);
+            }
+
+            @Override
+            public void started(
+                    UUID eventToolCallId,
+                    String toolName,
+                    String message) {
+                try {
+                    delegate.started(eventToolCallId, toolName, message);
+                }
+                catch (UncheckedIOException exception) {
+                    throw exception;
+                }
+                catch (RuntimeException exception) {
+                    LOGGER.warn(
+                            "Failed to emit tool call started event: {}",
+                            safeRecorderFailureMessage(exception));
+                }
+            }
+
+            @Override
+            public void finished(
+                    UUID eventToolCallId,
+                    String toolName,
+                    ToolCallStatus status,
+                    int evidenceCount) {
+                try {
+                    delegate.finished(eventToolCallId, toolName, status, evidenceCount);
+                }
+                catch (UncheckedIOException exception) {
+                    throw exception;
+                }
+                catch (RuntimeException exception) {
+                    LOGGER.warn(
+                            "Failed to emit tool call finished event: {}",
+                            safeRecorderFailureMessage(exception));
+                }
+            }
+        };
+        return new ToolCallContext(
+                context.userId(),
+                context.conversationId(),
+                context.businessType(),
+                context.businessId(),
+                context.toolCallId(),
+                bestEffort);
+    }
+
+    private ToolCallResult executeResolvedTool(
+            FunctionTool tool,
+            OpenAiToolCall call,
+            JsonNode parsedArguments,
+            ToolCallContext context,
+            UUID toolCallId) {
+        ToolCallContext childContext = new ToolCallContext(
+                context.userId(),
+                context.conversationId(),
+                context.businessType(),
+                context.businessId(),
+                toolCallId,
+                context.eventSink());
+        try {
+            return tool.execute(
+                    new ToolCallArguments(call.argumentsJson(), parsedArguments),
+                    childContext);
+        }
+        catch (UncheckedIOException exception) {
+            throw exception;
+        }
+        catch (RuntimeException exception) {
+            return ToolCallResult.failed(tool.name(), safeFailureMessage(exception));
+        }
+    }
+
+    private JsonNode parseArguments(String rawArgumentsJson) {
+        try {
+            JsonNode parsedArguments = objectMapper.readTree(rawArgumentsJson);
+            if (parsedArguments == null) {
+                throw new InvalidToolArgumentsException();
+            }
+            return parsedArguments;
+        }
+        catch (JsonProcessingException exception) {
+            throw new InvalidToolArgumentsException();
+        }
+    }
+
+    private String emitCompletionContent(
+            OpenAiChatCompletion completion,
+            Consumer<String> onDelta) {
+        String answer = completion.content() == null ? "" : completion.content();
+        if (!answer.isEmpty()) {
+            onDelta.accept(answer);
+        }
+        return answer;
+    }
+
+    private void recordToolCallSafely(
+            UUID toolCallId,
+            String toolName,
+            ToolCallContext context,
+            String rawArgumentsJson,
+            ToolCallResult result,
+            long durationMs,
+            Instant createdAt) {
+        try {
+            recordToolCall(
+                    toolCallId,
+                    toolName,
+                    context,
+                    rawArgumentsJson,
+                    result,
+                    durationMs,
+                    createdAt);
+        }
+        catch (RuntimeException exception) {
+            LOGGER.warn(
+                    "Failed to record tool call audit: {}",
+                    safeRecorderFailureMessage(exception));
+        }
+    }
+
+    private void recordToolCall(
+            UUID toolCallId,
+            String toolName,
+            ToolCallContext context,
+            String rawArgumentsJson,
+            ToolCallResult result,
+            long durationMs,
+            Instant createdAt) {
+        recorder.record(new ToolCallRecord(
+                toolCallId,
+                toolName,
+                nonBlankOrUnknown(context.businessType()),
+                context.userId(),
+                context.conversationId(),
+                context.businessId(),
+                sanitizer.sanitize(rawArgumentsJson),
+                sanitizedResultJson(result),
+                result.status(),
+                result.errorMessage() == null
+                        ? null
+                        : sanitizer.sanitizePlainText(result.errorMessage()),
+                durationMs,
+                createdAt));
+    }
+
+    private String sanitizedResultJson(ToolCallResult result) {
+        return sanitizer.sanitize(serializeResult(result));
+    }
+
+    private String serializeResult(ToolCallResult result) {
+        try {
+            return objectMapper.writeValueAsString(result);
+        }
+        catch (JsonProcessingException exception) {
+            throw new IllegalStateException("failed to serialize tool call result", exception);
+        }
+    }
+
+    private String safeFailureMessage(RuntimeException exception) {
+        String message = exception.getMessage();
+        if (message == null || message.isBlank()) {
+            return "工具调用失败。";
+        }
+        return "工具调用失败：" + sanitizer.sanitizePlainText(message);
+    }
+
+    private String safeRecorderFailureMessage(RuntimeException exception) {
+        String message = exception.getMessage();
+        if (message == null || message.isBlank()) {
+            return "unknown";
+        }
+        return sanitizer.sanitizePlainText(message);
+    }
+
+    private long durationMsSince(long startedNanos) {
+        return Math.max(0, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos));
+    }
+
+    private ToolCallContext safeContext(ToolCallContext context) {
+        return context == null ? ToolCallContext.unknown() : context;
+    }
+
+    private String nonBlankOrUnknown(String value) {
+        if (value == null || value.isBlank()) {
+            return "UNKNOWN";
+        }
+        return value;
+    }
+
+    private static final class InvalidToolArgumentsException extends RuntimeException {
+    }
+}

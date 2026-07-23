@@ -57,6 +57,20 @@ class ApplicationPropertiesTest {
                 ruoyiAuthPrefix + "max-login-body-bytes"));
     }
 
+    @Test
+    void shortTermMemoryKeepsTenTurnsForSevenDaysByDefault()
+            throws Exception {
+        Properties properties = loadProperties();
+
+        assertEquals(
+                "${AGENTSCOPE_MEMORY_SHORT_TERM_MAX_TURNS:10}",
+                properties.getProperty(
+                        "agentscope.memory.short-term.max-turns"));
+        assertEquals(
+                "${AGENTSCOPE_MEMORY_SHORT_TERM_TTL:7d}",
+                properties.getProperty("agentscope.memory.short-term.ttl"));
+    }
+
     private Properties loadProperties() throws Exception {
         Properties properties = new Properties();
         try (InputStream input = Files.newInputStream(

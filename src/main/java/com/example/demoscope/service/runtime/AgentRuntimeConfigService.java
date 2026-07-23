@@ -1,6 +1,6 @@
 package com.example.demoscope.service.runtime;
 
-import com.example.demoscope.constant.auth.AuthConstants;
+import com.example.demoscope.config.auth.AuthProperties;
 import com.example.demoscope.domain.rag.RetrievalSettings;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,6 +15,7 @@ public class AgentRuntimeConfigService {
     private final String baseUrl;
     private final RetrievalSettings knowledgeSettings;
     private final RetrievalSettings longTermMemorySettings;
+    private final boolean authEnabled;
     private final String tokenHeaderName;
 
     public AgentRuntimeConfigService(
@@ -23,17 +24,14 @@ public class AgentRuntimeConfigService {
             @Value("${agentscope.openai.base-url:}") String baseUrl,
             @Qualifier("knowledgeRetrievalSettings") RetrievalSettings knowledgeSettings,
             @Qualifier("longTermMemoryRetrievalSettings") RetrievalSettings longTermMemorySettings,
-            @Value("${"
-                    + AuthConstants.RUOYI_TOKEN_NAME_PROPERTY
-                    + ":"
-                    + AuthConstants.DEFAULT_TOKEN_HEADER
-                    + "}") String tokenHeaderName) {
+            AuthProperties authProperties) {
         this.apiKey = apiKey;
         this.modelName = modelName;
         this.baseUrl = baseUrl;
         this.knowledgeSettings = knowledgeSettings;
         this.longTermMemorySettings = longTermMemorySettings;
-        this.tokenHeaderName = tokenHeaderName;
+        this.authEnabled = authProperties.isEnabled();
+        this.tokenHeaderName = authProperties.getRuoyi().getTokenName();
     }
 
     public AgentRuntimeConfigResponse config() {
@@ -41,6 +39,7 @@ public class AgentRuntimeConfigService {
                 modelName,
                 baseUrl,
                 StringUtils.hasText(apiKey),
+                authEnabled,
                 RetrievalConfigResponse.from(knowledgeSettings),
                 RetrievalConfigResponse.from(longTermMemorySettings),
                 new RuoyiAuthConfigResponse(tokenHeaderName));
@@ -50,6 +49,7 @@ public class AgentRuntimeConfigService {
             String modelName,
             String baseUrl,
             boolean apiKeyConfigured,
+            boolean authEnabled,
             RetrievalConfigResponse knowledge,
             RetrievalConfigResponse longTermMemory,
             RuoyiAuthConfigResponse ruoyiAuth) {

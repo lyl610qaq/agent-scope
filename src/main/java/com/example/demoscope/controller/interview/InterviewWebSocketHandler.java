@@ -1,8 +1,13 @@
 package com.example.demoscope.controller.interview;
 
-import com.example.demoscope.common.ruoyi.SaTokenFacade;
+import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.common.tool.ToolCallEventSink;
+import com.example.demoscope.common.tool.ToolCallStatus;
+import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.controller.stream.StreamMessage;
+import com.example.demoscope.domain.auth.AuthenticationServiceUnavailableException;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
+import com.example.demoscope.domain.request.RequestMetadata;
 import com.example.demoscope.domain.interview.InterviewServiceException;
 import com.example.demoscope.domain.interview.InterviewSession;
 import com.example.demoscope.service.interview.InterviewStreamingFacade;
@@ -11,6 +16,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.time.Clock;
 import java.util.Locale;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -27,46 +33,71 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 public class InterviewWebSocketHandler extends TextWebSocketHandler {
 
     private static final int TEXT_CHUNK_SIZE = 32;
-    private static final String BEARER_PREFIX = "Bearer ";
-
     private final InterviewStreamingFacade interviewStreamingFacade;
-    private final SaTokenFacade saTokenFacade;
+    private final CurrentUserProvider currentUserProvider;
     private final InterviewResponseMapper responseMapper;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
     public InterviewWebSocketHandler(
             InterviewStreamingFacade interviewStreamingFacade,
-            SaTokenFacade saTokenFacade,
+            CurrentUserProvider currentUserProvider,
             InterviewResponseMapper responseMapper,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            Clock clock) {
         this.interviewStreamingFacade = interviewStreamingFacade;
-        this.saTokenFacade = saTokenFacade;
+        this.currentUserProvider = currentUserProvider;
         this.responseMapper = responseMapper;
         this.objectMapper = objectMapper;
+        this.clock = clock;
     }
 
     @Override
     public void handleTextMessage(WebSocketSession session, TextMessage message) throws IOException {
         try {
+            RequestMetadataContextHolder.runWithContext(
+                    RequestMetadata.create(clock),
+                    () -> handleWithinContext(session, message));
+        } catch (UncheckedIOException ex) {
+            throw ex.getCause();
+        }
+    }
+
+    private void handleWithinContext(
+            WebSocketSession session,
+            TextMessage message) {
+        try {
             InterviewStreamRequest request = objectMapper.readValue(
                     message.getPayload(),
                     InterviewStreamRequest.class);
             String action = action(request);
-            String userId = requireUserId(request.token());
-            StreamedInterviewResult result = invoke(action, userId, request);
+            String userId = currentUserProvider.requireUserId(request.token());
+            validateActionRequest(action, request);
 
-            send(session, StreamMessage.start(action));
+            sendUnchecked(session, StreamMessage.start(action));
+            StreamedInterviewResult result = invoke(action, userId, request, toolCallEventSink(session));
             sendText(session, result.text());
-            send(session, StreamMessage.snapshot(responseMapper.toResponse(result.snapshot())));
-            send(session, StreamMessage.done());
-        } catch (UnauthenticatedUserException | IllegalArgumentException | InterviewServiceException ex) {
-            send(session, StreamMessage.error(ex.getMessage()));
+            sendUnchecked(session, StreamMessage.snapshot(
+                    responseMapper.toResponse(result.snapshot())));
+            sendUnchecked(session, StreamMessage.done());
+        } catch (UnauthenticatedUserException ex) {
+            sendUnchecked(session, StreamMessage.error(
+                    "UNAUTHORIZED", ex.getMessage()));
+        } catch (AuthenticationServiceUnavailableException ex) {
+            sendUnchecked(session, StreamMessage.error(
+                    "SERVICE_UNAVAILABLE", ex.getMessage()));
+        } catch (IllegalArgumentException | InterviewServiceException ex) {
+            sendUnchecked(session, StreamMessage.error(ex.getMessage()));
         } catch (JsonProcessingException ex) {
-            send(session, StreamMessage.error("invalid websocket payload"));
+            sendUnchecked(session, StreamMessage.error(
+                    "invalid websocket payload"));
         } catch (UncheckedIOException ex) {
-            throw ex.getCause();
+            throw ex;
         } catch (RuntimeException ex) {
-            send(session, StreamMessage.error(ex.getMessage() == null ? "stream failed" : ex.getMessage()));
+            sendUnchecked(session, StreamMessage.error(
+                    ex.getMessage() == null
+                            ? "stream failed"
+                            : ex.getMessage()));
         }
     }
 
@@ -77,25 +108,49 @@ public class InterviewWebSocketHandler extends TextWebSocketHandler {
         return request.action().trim().toLowerCase(Locale.ROOT);
     }
 
+    private void validateActionRequest(
+            String action,
+            InterviewStreamRequest request) {
+        switch (action) {
+            case "create" -> {
+                if (request.direction() == null || request.difficulty() == null) {
+                    throw new IllegalArgumentException("unsupported interview configuration");
+                }
+            }
+            case "current" -> {
+            }
+            case "get" -> requireInterviewId(request.interviewId());
+            case "answer" -> {
+                requireInterviewId(request.interviewId());
+                requireQuestionId(request.questionId());
+                requireAnswer(request.answer());
+            }
+            case "finish" -> requireInterviewId(request.interviewId());
+            default -> throw new IllegalArgumentException("unsupported interview action");
+        }
+    }
+
     private StreamedInterviewResult invoke(
             String action,
             String userId,
-            InterviewStreamRequest request) {
+            InterviewStreamRequest request,
+            ToolCallEventSink eventSink) {
         return switch (action) {
             case "create" -> {
                 if (request.direction() == null || request.difficulty() == null) {
                     throw new IllegalArgumentException("unsupported interview configuration");
                 }
-                yield interviewStreamingFacade.create(userId, request.direction(), request.difficulty());
+                yield interviewStreamingFacade.create(userId, request.direction(), request.difficulty(), eventSink);
             }
-            case "current" -> interviewStreamingFacade.current(userId);
-            case "get" -> interviewStreamingFacade.get(userId, requireInterviewId(request.interviewId()));
+            case "current" -> interviewStreamingFacade.current(userId, eventSink);
+            case "get" -> interviewStreamingFacade.get(userId, requireInterviewId(request.interviewId()), eventSink);
             case "answer" -> interviewStreamingFacade.answer(
                     userId,
                     requireInterviewId(request.interviewId()),
                     requireQuestionId(request.questionId()),
-                    requireAnswer(request.answer()));
-            case "finish" -> interviewStreamingFacade.finish(userId, requireInterviewId(request.interviewId()));
+                    requireAnswer(request.answer()),
+                    eventSink);
+            case "finish" -> interviewStreamingFacade.finish(userId, requireInterviewId(request.interviewId()), eventSink);
             default -> throw new IllegalArgumentException("unsupported interview action");
         };
     }
@@ -121,34 +176,36 @@ public class InterviewWebSocketHandler extends TextWebSocketHandler {
         return answer;
     }
 
-    private String requireUserId(String token) {
-        String normalizedToken = normalizeToken(token);
-        try {
-            Object loginId = saTokenFacade.getLoginIdByToken(normalizedToken);
-            String userId = loginId == null ? "" : loginId.toString();
-            if (!StringUtils.hasText(userId)) {
-                throw new UnauthenticatedUserException("invalid authentication token");
+    private ToolCallEventSink toolCallEventSink(WebSocketSession session) {
+        return new ToolCallEventSink() {
+            @Override
+            public void started(String toolName, String message) {
+                sendUnchecked(session, StreamMessage.toolCallStarted(toolName, message));
             }
-            return userId;
-        } catch (UnauthenticatedUserException ex) {
-            throw ex;
-        } catch (RuntimeException ex) {
-            throw new UnauthenticatedUserException("invalid authentication token", ex);
-        }
-    }
 
-    private String normalizeToken(String token) {
-        if (!StringUtils.hasText(token)) {
-            throw new UnauthenticatedUserException("invalid authentication token");
-        }
-        String value = token.trim();
-        if (value.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
-            value = value.substring(BEARER_PREFIX.length()).trim();
-        }
-        if (!StringUtils.hasText(value)) {
-            throw new UnauthenticatedUserException("invalid authentication token");
-        }
-        return value;
+            @Override
+            public void finished(String toolName, ToolCallStatus status, int evidenceCount) {
+                sendUnchecked(session, StreamMessage.toolCallFinished(toolName, status.name(), evidenceCount));
+            }
+
+            @Override
+            public void started(UUID toolCallId, String toolName, String message) {
+                sendUnchecked(session, StreamMessage.toolCallStarted(toolCallId, toolName, message));
+            }
+
+            @Override
+            public void finished(
+                    UUID toolCallId,
+                    String toolName,
+                    ToolCallStatus status,
+                    int evidenceCount) {
+                sendUnchecked(session, StreamMessage.toolCallFinished(
+                        toolCallId,
+                        toolName,
+                        status.name(),
+                        evidenceCount));
+            }
+        };
     }
 
     private void sendText(WebSocketSession session, String text) {

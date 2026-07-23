@@ -8,7 +8,9 @@ import static org.mockito.Mockito.when;
 import java.util.concurrent.TimeUnit;
 import org.redisson.api.Node;
 import org.redisson.api.NodesGroup;
+import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
+import org.redisson.client.codec.StringCodec;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 
@@ -22,6 +24,8 @@ public class TestRedissonConfig {
         NodesGroup<Node> nodes = mock(NodesGroup.class);
         when(client.getNodesGroup()).thenReturn(nodes);
         when(nodes.pingAll(anyLong(), any(TimeUnit.class))).thenReturn(true);
+        when(client.getScript(StringCodec.INSTANCE))
+                .thenReturn(mock(RScript.class));
         return client;
     }
 }

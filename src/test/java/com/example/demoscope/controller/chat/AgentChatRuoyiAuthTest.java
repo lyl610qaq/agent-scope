@@ -2,10 +2,11 @@ package com.example.demoscope.controller.chat;
 
 import com.example.demoscope.controller.chat.AgentChatController;
 import com.example.demoscope.service.chat.AgentChatService;
-import com.example.demoscope.biz.auth.AuthenticatedUserContext;
+import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.biz.auth.BearerTokenExtractor;
-import com.example.demoscope.biz.auth.RuoyiSaTokenUserContext;
+import com.example.demoscope.biz.auth.RuoyiCurrentUserProvider;
 import com.example.demoscope.common.ruoyi.SaTokenFacade;
+import com.example.demoscope.controller.auth.AuthenticationExceptionHandler;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import java.time.Clock;
 
 class AgentChatRuoyiAuthTest {
 
@@ -25,11 +27,15 @@ class AgentChatRuoyiAuthTest {
     void setUp() {
         agentChatService = new CapturingAgentChatService();
         SaTokenFacade saTokenFacade = token -> "valid-token".equals(token) ? "user-42" : null;
-        AuthenticatedUserContext userContext = new RuoyiSaTokenUserContext(
+        CurrentUserProvider userContext = new RuoyiCurrentUserProvider(
                 new BearerTokenExtractor("Authorization"),
                 saTokenFacade);
         mockMvc = MockMvcBuilders.standaloneSetup(
-                        new AgentChatController(agentChatService, userContext))
+                        new AgentChatController(
+                                agentChatService,
+                                userContext,
+                                Clock.systemUTC()))
+                .setControllerAdvice(new AuthenticationExceptionHandler())
                 .build();
     }
 

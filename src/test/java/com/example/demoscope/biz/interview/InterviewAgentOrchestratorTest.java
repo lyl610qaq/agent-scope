@@ -23,7 +23,7 @@ import com.example.demoscope.domain.rag.SemanticQuery;
 import com.example.demoscope.domain.memory.LongTermMemory;
 import com.example.demoscope.domain.memory.LongTermMemoryCandidate;
 import com.example.demoscope.domain.memory.LongTermMemoryRepository;
-import com.example.demoscope.common.memory.InMemoryShortTermMemoryStore;
+import com.example.demoscope.testsupport.memory.EmptyShortTermMemoryStore;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -293,7 +293,7 @@ class InterviewAgentOrchestratorTest {
 
         private FakeMemoryProvider() {
             super(
-                    new InMemoryShortTermMemoryStore(3),
+                    new EmptyShortTermMemoryStore(),
                     new LongTermMemoryRepository() {
                         @Override
                         public List<LongTermMemory> findRelevant(
@@ -309,7 +309,9 @@ class InterviewAgentOrchestratorTest {
                                 LongTermMemoryCandidate candidate) {
                         }
                     },
-                    input -> new float[] {0.1f});
+                    input -> new float[] {0.1f},
+                    java.time.Clock.systemUTC(),
+                    3);
         }
     }
 

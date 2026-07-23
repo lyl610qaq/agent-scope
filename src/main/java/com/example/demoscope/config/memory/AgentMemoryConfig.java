@@ -1,7 +1,6 @@
 package com.example.demoscope.config.memory;
 
 import com.example.demoscope.common.llm.AgentScopeChatTextModel;
-import com.example.demoscope.biz.auth.BearerTokenExtractor;
 import com.example.demoscope.biz.chat.PromptContextBuilder;
 import com.example.demoscope.common.embedding.EmbeddingClient;
 import com.example.demoscope.common.jdbc.JdbcTokenUsageRecorder;
@@ -20,7 +19,7 @@ import com.example.demoscope.domain.memory.LongTermMemoryExtractor;
 import com.example.demoscope.domain.memory.LongTermMemoryRepository;
 import com.example.demoscope.domain.memory.ShortTermMemoryStore;
 import com.example.demoscope.common.memory.EmptyLongTermMemoryRepository;
-import com.example.demoscope.common.memory.InMemoryShortTermMemoryStore;
+import com.example.demoscope.common.memory.RedisShortTermMemoryStore;
 import com.example.demoscope.biz.memory.ModelLongTermMemoryExtractor;
 import com.example.demoscope.common.pgvector.PgVectorLongTermMemoryRepository;
 import java.time.Clock;
@@ -37,13 +36,16 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.redisson.api.RedissonClient;
 
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(ShortTermMemoryProperties.class)
 public class AgentMemoryConfig {
 
     @Bean
@@ -52,16 +54,14 @@ public class AgentMemoryConfig {
     }
 
     @Bean
-    @ConditionalOnMissingBean(BearerTokenExtractor.class)
-    BearerTokenExtractor bearerTokenExtractor(
-            @Value("${agentscope.auth.ruoyi.token-name:Authorization}") String tokenHeaderName) {
-        return new BearerTokenExtractor(tokenHeaderName);
-    }
-
-    @Bean
     ShortTermMemoryStore shortTermMemoryStore(
-            @Value("${agentscope.memory.short-term.max-turns:10}") int maxTurns) {
-        return new InMemoryShortTermMemoryStore(maxTurns);
+            RedissonClient redissonClient,
+            ObjectMapper objectMapper,
+            ShortTermMemoryProperties properties) {
+        return new RedisShortTermMemoryStore(
+                redissonClient,
+                objectMapper,
+                properties.getTtl());
     }
 
     @Bean
@@ -204,6 +204,7 @@ public class AgentMemoryConfig {
             LongTermMemoryExtractor longTermMemoryExtractor,
             LongTermMemoryPolicy longTermMemoryPolicy,
             EmbeddingClient embeddingClient,
+            ShortTermMemoryProperties properties,
             Clock clock) {
         return new MemoryOrchestrator(
                 shortTermMemoryStore,
@@ -212,6 +213,7 @@ public class AgentMemoryConfig {
                 longTermMemoryExtractor,
                 longTermMemoryPolicy,
                 embeddingClient,
+                properties.getMaxTurns(),
                 clock);
     }
 

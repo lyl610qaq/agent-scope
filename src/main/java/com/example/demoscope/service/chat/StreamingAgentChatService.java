@@ -1,11 +1,15 @@
 package com.example.demoscope.service.chat;
 
 import com.example.demoscope.biz.chat.PromptContextBuilder;
-import com.example.demoscope.common.llm.StreamingChatTextModel;
+import com.example.demoscope.biz.tool.ToolCallingModelService;
 import com.example.demoscope.common.llm.TokenUsageContext;
 import com.example.demoscope.common.llm.TokenUsageContextHolder;
+import com.example.demoscope.common.request.RequestMetadataContextHolder;
+import com.example.demoscope.common.tool.ToolCallContext;
+import com.example.demoscope.common.tool.ToolCallEventSink;
 import com.example.demoscope.domain.memory.MemoryContext;
 import com.example.demoscope.service.memory.MemoryOrchestrator;
+import java.time.Clock;
 import java.util.Objects;
 import java.util.function.Consumer;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,20 +18,23 @@ import org.springframework.stereotype.Service;
 @Service
 public class StreamingAgentChatService {
 
-    private final StreamingChatTextModel chatTextModel;
+    private final ToolCallingModelService modelService;
     private final MemoryOrchestrator memoryOrchestrator;
     private final PromptContextBuilder promptContextBuilder;
     private final String systemPrompt;
+    private final Clock clock;
 
     public StreamingAgentChatService(
-            StreamingChatTextModel chatTextModel,
+            ToolCallingModelService modelService,
             MemoryOrchestrator memoryOrchestrator,
             PromptContextBuilder promptContextBuilder,
-            @Value("${agentscope.chat.system-prompt:You are a helpful AI assistant.}") String systemPrompt) {
-        this.chatTextModel = chatTextModel;
+            @Value("${agentscope.chat.system-prompt:You are a helpful AI assistant.}") String systemPrompt,
+            Clock clock) {
+        this.modelService = modelService;
         this.memoryOrchestrator = memoryOrchestrator;
         this.promptContextBuilder = promptContextBuilder;
         this.systemPrompt = systemPrompt;
+        this.clock = clock;
     }
 
     public String chat(
@@ -35,22 +42,54 @@ public class StreamingAgentChatService {
             String conversationId,
             String message,
             Consumer<String> onDelta) {
+        return chat(userId, conversationId, message, onDelta, ToolCallEventSink.noop());
+    }
+
+    public String chat(
+            String userId,
+            String conversationId,
+            String message,
+            Consumer<String> onDelta,
+            ToolCallEventSink eventSink) {
         Objects.requireNonNull(onDelta, "onDelta");
-        return TokenUsageContextHolder.callWithContext(
-                new TokenUsageContext(userId, conversationId, "CHAT", null),
-                () -> {
-                    MemoryContext memoryContext = memoryOrchestrator.prepare(userId, conversationId, message);
-                    String modelPrompt = promptContextBuilder.build(systemPrompt, memoryContext, message);
-                    StringBuilder answer = new StringBuilder();
-
-                    chatTextModel.generateStream(systemPrompt, modelPrompt, delta -> {
-                        answer.append(delta);
-                        onDelta.accept(delta);
-                    });
-
-                    String completedAnswer = answer.toString();
-                    memoryOrchestrator.recordTurn(userId, conversationId, message, completedAnswer);
-                    return completedAnswer;
-                });
+        Objects.requireNonNull(eventSink, "eventSink");
+        return RequestMetadataContextHolder.callWithCurrentOrNew(
+                clock,
+                () -> TokenUsageContextHolder.callWithContext(
+                        new TokenUsageContext(
+                                userId,
+                                conversationId,
+                                "CHAT",
+                                null),
+                        () -> {
+                            MemoryContext memoryContext =
+                                    memoryOrchestrator.prepare(
+                                            userId,
+                                            conversationId,
+                                            message);
+                            String modelPrompt = promptContextBuilder.build(
+                                    systemPrompt,
+                                    memoryContext,
+                                    message);
+                            ToolCallContext toolCallContext =
+                                    new ToolCallContext(
+                                            userId,
+                                            conversationId,
+                                            "CHAT",
+                                            null,
+                                            eventSink);
+                            String completedAnswer =
+                                    modelService.generateStream(
+                                            systemPrompt,
+                                            modelPrompt,
+                                            toolCallContext,
+                                            onDelta);
+                            memoryOrchestrator.recordTurn(
+                                    userId,
+                                    conversationId,
+                                    message,
+                                    completedAnswer);
+                            return completedAnswer;
+                        }));
     }
 }

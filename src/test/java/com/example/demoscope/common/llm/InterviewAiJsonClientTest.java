@@ -1,10 +1,15 @@
 package com.example.demoscope.common.llm;
 
+import com.example.demoscope.biz.tool.ToolCallingModelService;
 import com.example.demoscope.domain.interview.InterviewAiContracts;
 import com.example.demoscope.common.llm.InterviewAiJsonClient;
-import com.example.demoscope.common.llm.ChatTextModel;
+import com.example.demoscope.common.tool.ToolCallContext;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.concurrent.atomic.AtomicReference;
@@ -14,11 +19,9 @@ class InterviewAiJsonClientTest {
 
     @Test
     void parsesDirectJsonAndRejectsMarkdownFences() {
-        ChatTextModel valid = (system, prompt) -> """
+        InterviewAiJsonClient client = clientReturning("""
                 {"question":"Explain volatile","skillTags":["CONCURRENCY"],"evidenceIds":[]}
-                """;
-        InterviewAiJsonClient client =
-                new InterviewAiJsonClient(valid, new ObjectMapper());
+                """);
 
         InterviewAiContracts.GeneratedQuestion question = client.call(
                 "system",
@@ -27,58 +30,49 @@ class InterviewAiJsonClientTest {
 
         assertEquals("Explain volatile", question.question());
 
-        ChatTextModel fenced = (system, prompt) -> """
+        InterviewAiJsonClient fenced = clientReturning("""
                 ```json
                 {"question":"bad","skillTags":[],"evidenceIds":[]}
                 ```
-                """;
+                """);
         assertThrows(
                 InterviewAiJsonClient.InvalidOutputException.class,
-                () -> new InterviewAiJsonClient(fenced, new ObjectMapper())
-                        .call(
-                                "system",
-                                "prompt",
-                                InterviewAiContracts.GeneratedQuestion.class));
+                () -> fenced.call(
+                        "system",
+                        "prompt",
+                        InterviewAiContracts.GeneratedQuestion.class));
     }
 
     @Test
     void rejectsMissingQuestionAndInvalidFollowUpDecision() {
-        ChatTextModel missingQuestion = (system, prompt) ->
-                "{\"skillTags\":[],\"evidenceIds\":[]}";
         assertThrows(
                 InterviewAiJsonClient.InvalidOutputException.class,
-                () -> new InterviewAiJsonClient(
-                        missingQuestion,
-                        new ObjectMapper())
+                () -> clientReturning("{\"skillTags\":[],\"evidenceIds\":[]}")
                         .call(
-                                "system",
-                                "prompt",
-                                InterviewAiContracts.GeneratedQuestion.class));
+                        "system",
+                        "prompt",
+                        InterviewAiContracts.GeneratedQuestion.class));
 
-        ChatTextModel missingFollowUp = (system, prompt) -> """
+        InterviewAiJsonClient missingFollowUp = clientReturning("""
                 {
                   "internalEvaluation":"partial",
                   "abilityTags":["JVM"],
                   "decision":"FOLLOW_UP",
                   "decisionReason":"needs detail"
                 }
-                """;
+                """);
         assertThrows(
                 InterviewAiJsonClient.InvalidOutputException.class,
-                () -> new InterviewAiJsonClient(
-                        missingFollowUp,
-                        new ObjectMapper())
-                        .call(
-                                "system",
-                                "prompt",
-                                InterviewAiContracts.AnswerEvaluation.class));
+                () -> missingFollowUp.call(
+                        "system",
+                        "prompt",
+                        InterviewAiContracts.AnswerEvaluation.class));
     }
 
     @Test
     void parsesNestedScoreReportAndRejectsOutOfRangeScore() {
-        ChatTextModel valid = (system, prompt) -> reportJson(78);
         InterviewAiContracts.ReportDraft report =
-                new InterviewAiJsonClient(valid, new ObjectMapper()).call(
+                clientReturning(reportJson(78)).call(
                         "system",
                         "prompt",
                         InterviewAiContracts.ReportDraft.class);
@@ -86,25 +80,25 @@ class InterviewAiJsonClientTest {
         assertEquals(78, report.overallScore());
         assertEquals(70, report.scores().concurrency());
 
-        ChatTextModel invalid = (system, prompt) -> reportJson(101);
         assertThrows(
                 InterviewAiJsonClient.InvalidOutputException.class,
-                () -> new InterviewAiJsonClient(invalid, new ObjectMapper())
-                        .call(
-                                "system",
-                                "prompt",
-                                InterviewAiContracts.ReportDraft.class));
+                () -> clientReturning(reportJson(101)).call(
+                        "system",
+                        "prompt",
+                        InterviewAiContracts.ReportDraft.class));
     }
 
     @Test
     void usesInterviewTokenUsageContextWhenNoContextExists() {
         AtomicReference<TokenUsageContext> context = new AtomicReference<>();
-        ChatTextModel model = (system, prompt) -> {
+        ToolCallingModelService model = mock(ToolCallingModelService.class);
+        when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
+                .thenAnswer(invocation -> {
             context.set(TokenUsageContextHolder.current());
             return """
                     {"question":"Explain HashMap","skillTags":["JAVA"],"evidenceIds":[]}
                     """;
-        };
+                });
 
         new InterviewAiJsonClient(model, new ObjectMapper()).call(
                 "system",
@@ -112,6 +106,13 @@ class InterviewAiJsonClientTest {
                 InterviewAiContracts.GeneratedQuestion.class);
 
         assertEquals("INTERVIEW", context.get().businessType());
+    }
+
+    private InterviewAiJsonClient clientReturning(String raw) {
+        ToolCallingModelService model = mock(ToolCallingModelService.class);
+        when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
+                .thenReturn(raw);
+        return new InterviewAiJsonClient(model, new ObjectMapper());
     }
 
     private String reportJson(int overallScore) {

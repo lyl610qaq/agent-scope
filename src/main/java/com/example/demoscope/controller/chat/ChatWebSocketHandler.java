@@ -1,13 +1,20 @@
 package com.example.demoscope.controller.chat;
 
-import com.example.demoscope.common.ruoyi.SaTokenFacade;
+import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.common.tool.ToolCallEventSink;
+import com.example.demoscope.common.tool.ToolCallStatus;
+import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.controller.stream.StreamMessage;
+import com.example.demoscope.domain.auth.AuthenticationServiceUnavailableException;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
+import com.example.demoscope.domain.request.RequestMetadata;
 import com.example.demoscope.service.chat.StreamingAgentChatService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.time.Clock;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.socket.TextMessage;
@@ -17,40 +24,60 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 @Component
 public class ChatWebSocketHandler extends TextWebSocketHandler {
 
-    private static final String BEARER_PREFIX = "Bearer ";
-
     private final StreamingAgentChatService chatService;
-    private final SaTokenFacade saTokenFacade;
+    private final CurrentUserProvider currentUserProvider;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
     public ChatWebSocketHandler(
             StreamingAgentChatService chatService,
-            SaTokenFacade saTokenFacade,
-            ObjectMapper objectMapper) {
+            CurrentUserProvider currentUserProvider,
+            ObjectMapper objectMapper,
+            Clock clock) {
         this.chatService = chatService;
-        this.saTokenFacade = saTokenFacade;
+        this.currentUserProvider = currentUserProvider;
         this.objectMapper = objectMapper;
+        this.clock = clock;
     }
 
     @Override
     public void handleTextMessage(WebSocketSession session, TextMessage message) throws IOException {
         try {
-            ChatStreamRequest request = objectMapper.readValue(message.getPayload(), ChatStreamRequest.class);
-            validate(request);
-            String userId = requireUserId(request.token());
-
-            send(session, StreamMessage.start("chat"));
-            chatService.chat(userId, request.conversationId(), request.message(),
-                    delta -> sendUnchecked(session, StreamMessage.delta(delta)));
-            send(session, StreamMessage.done());
-        } catch (UnauthenticatedUserException | IllegalArgumentException ex) {
-            send(session, StreamMessage.error(ex.getMessage()));
-        } catch (JsonProcessingException ex) {
-            send(session, StreamMessage.error("invalid websocket payload"));
+            RequestMetadataContextHolder.runWithContext(
+                    RequestMetadata.create(clock),
+                    () -> handleWithinContext(session, message));
         } catch (UncheckedIOException ex) {
             throw ex.getCause();
+        }
+    }
+
+    private void handleWithinContext(
+            WebSocketSession session,
+            TextMessage message) {
+        try {
+            ChatStreamRequest request = objectMapper.readValue(message.getPayload(), ChatStreamRequest.class);
+            validate(request);
+            String userId = currentUserProvider.requireUserId(request.token());
+
+            sendUnchecked(session, StreamMessage.start("chat"));
+            ToolCallEventSink eventSink = toolCallEventSink(session);
+            chatService.chat(userId, request.conversationId(), request.message(),
+                    delta -> sendUnchecked(session, StreamMessage.delta(delta)),
+                    eventSink);
+            sendUnchecked(session, StreamMessage.done());
+        } catch (UnauthenticatedUserException ex) {
+            sendUnchecked(session, StreamMessage.error("UNAUTHORIZED", ex.getMessage()));
+        } catch (AuthenticationServiceUnavailableException ex) {
+            sendUnchecked(session, StreamMessage.error("SERVICE_UNAVAILABLE", ex.getMessage()));
+        } catch (IllegalArgumentException ex) {
+            sendUnchecked(session, StreamMessage.error(ex.getMessage()));
+        } catch (JsonProcessingException ex) {
+            sendUnchecked(session, StreamMessage.error("invalid websocket payload"));
+        } catch (UncheckedIOException ex) {
+            throw ex;
         } catch (RuntimeException ex) {
-            send(session, StreamMessage.error(ex.getMessage() == null ? "stream failed" : ex.getMessage()));
+            sendUnchecked(session, StreamMessage.error(
+                    ex.getMessage() == null ? "stream failed" : ex.getMessage()));
         }
     }
 
@@ -63,34 +90,36 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
-    private String requireUserId(String token) {
-        String normalizedToken = normalizeToken(token);
-        try {
-            Object loginId = saTokenFacade.getLoginIdByToken(normalizedToken);
-            String userId = loginId == null ? "" : loginId.toString();
-            if (!StringUtils.hasText(userId)) {
-                throw new UnauthenticatedUserException("invalid authentication token");
+    private ToolCallEventSink toolCallEventSink(WebSocketSession session) {
+        return new ToolCallEventSink() {
+            @Override
+            public void started(String toolName, String message) {
+                sendUnchecked(session, StreamMessage.toolCallStarted(toolName, message));
             }
-            return userId;
-        } catch (UnauthenticatedUserException ex) {
-            throw ex;
-        } catch (RuntimeException ex) {
-            throw new UnauthenticatedUserException("invalid authentication token", ex);
-        }
-    }
 
-    private String normalizeToken(String token) {
-        if (!StringUtils.hasText(token)) {
-            throw new UnauthenticatedUserException("invalid authentication token");
-        }
-        String value = token.trim();
-        if (value.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
-            value = value.substring(BEARER_PREFIX.length()).trim();
-        }
-        if (!StringUtils.hasText(value)) {
-            throw new UnauthenticatedUserException("invalid authentication token");
-        }
-        return value;
+            @Override
+            public void finished(String toolName, ToolCallStatus status, int evidenceCount) {
+                sendUnchecked(session, StreamMessage.toolCallFinished(toolName, status.name(), evidenceCount));
+            }
+
+            @Override
+            public void started(UUID toolCallId, String toolName, String message) {
+                sendUnchecked(session, StreamMessage.toolCallStarted(toolCallId, toolName, message));
+            }
+
+            @Override
+            public void finished(
+                    UUID toolCallId,
+                    String toolName,
+                    ToolCallStatus status,
+                    int evidenceCount) {
+                sendUnchecked(session, StreamMessage.toolCallFinished(
+                        toolCallId,
+                        toolName,
+                        status.name(),
+                        evidenceCount));
+            }
+        };
     }
 
     private void sendUnchecked(WebSocketSession session, StreamMessage message) {

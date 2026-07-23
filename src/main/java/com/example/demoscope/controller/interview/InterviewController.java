@@ -1,11 +1,13 @@
 package com.example.demoscope.controller.interview;
 
-import com.example.demoscope.biz.auth.AuthenticatedUserContext;
-import com.example.demoscope.domain.auth.UnauthenticatedUserException;
+import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.service.interview.InterviewService;
 import com.example.demoscope.domain.interview.InterviewServiceException;
 import com.example.demoscope.domain.interview.InterviewSession;
 import com.example.demoscope.domain.interview.InterviewSnapshot;
+import com.example.demoscope.domain.request.RequestMetadata;
+import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -31,45 +33,54 @@ import org.springframework.web.server.ResponseStatusException;
 public class InterviewController {
 
     private final InterviewService service;
-    private final AuthenticatedUserContext authenticatedUserContext;
+    private final CurrentUserProvider currentUserProvider;
+    private final Clock clock;
     private final InterviewResponseMapper responseMapper = new InterviewResponseMapper();
 
     public InterviewController(
             InterviewService service,
-            AuthenticatedUserContext authenticatedUserContext) {
+            CurrentUserProvider currentUserProvider,
+            Clock clock) {
         this.service = service;
-        this.authenticatedUserContext = authenticatedUserContext;
+        this.currentUserProvider = currentUserProvider;
+        this.clock = clock;
     }
 
     @PostMapping
     public ResponseEntity<InterviewResponse> create(
             HttpServletRequest servletRequest,
             @RequestBody CreateInterviewRequest request) {
-        if (request == null
-                || request.direction() == null
-                || request.difficulty() == null) {
-            throw badRequest();
-        }
-        String userId = requireUserId(servletRequest);
-        return invoke(() -> service.createOrResume(
-                userId,
-                request.direction(),
-                request.difficulty()));
+        return withinRequestContext(() -> {
+            if (request == null
+                    || request.direction() == null
+                    || request.difficulty() == null) {
+                throw badRequest();
+            }
+            String userId = currentUserProvider.requireUserId(servletRequest);
+            return invoke(() -> service.createOrResume(
+                    userId,
+                    request.direction(),
+                    request.difficulty()));
+        });
     }
 
     @GetMapping("/current")
     public ResponseEntity<InterviewResponse> current(
             HttpServletRequest servletRequest) {
-        String userId = requireUserId(servletRequest);
-        return invoke(() -> service.current(userId));
+        return withinRequestContext(() -> {
+            String userId = currentUserProvider.requireUserId(servletRequest);
+            return invoke(() -> service.current(userId));
+        });
     }
 
     @GetMapping("/{interviewId}")
     public ResponseEntity<InterviewResponse> get(
             HttpServletRequest servletRequest,
             @PathVariable UUID interviewId) {
-        String userId = requireUserId(servletRequest);
-        return invoke(() -> service.get(userId, interviewId));
+        return withinRequestContext(() -> {
+            String userId = currentUserProvider.requireUserId(servletRequest);
+            return invoke(() -> service.get(userId, interviewId));
+        });
     }
 
     @PostMapping("/{interviewId}/answers")
@@ -77,36 +88,35 @@ public class InterviewController {
             HttpServletRequest servletRequest,
             @PathVariable UUID interviewId,
             @RequestBody SubmitAnswerRequest request) {
-        if (request == null
-                || request.questionId() == null
-                || !StringUtils.hasText(request.answer())) {
-            throw badRequest();
-        }
-        String userId = requireUserId(servletRequest);
-        return invoke(() -> service.answer(
-                userId,
-                interviewId,
-                request.questionId(),
-                request.answer()));
+        return withinRequestContext(() -> {
+            if (request == null
+                    || request.questionId() == null
+                    || !StringUtils.hasText(request.answer())) {
+                throw badRequest();
+            }
+            String userId = currentUserProvider.requireUserId(servletRequest);
+            return invoke(() -> service.answer(
+                    userId,
+                    interviewId,
+                    request.questionId(),
+                    request.answer()));
+        });
     }
 
     @PostMapping("/{interviewId}/finish")
     public ResponseEntity<InterviewResponse> finish(
             HttpServletRequest servletRequest,
             @PathVariable UUID interviewId) {
-        String userId = requireUserId(servletRequest);
-        return invoke(() -> service.finish(userId, interviewId));
+        return withinRequestContext(() -> {
+            String userId = currentUserProvider.requireUserId(servletRequest);
+            return invoke(() -> service.finish(userId, interviewId));
+        });
     }
 
-    private String requireUserId(HttpServletRequest request) {
-        try {
-            return authenticatedUserContext.requireUserId(request);
-        } catch (UnauthenticatedUserException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.UNAUTHORIZED,
-                    exception.getMessage(),
-                    exception);
-        }
+    private <T> T withinRequestContext(Supplier<T> operation) {
+        return RequestMetadataContextHolder.callWithContext(
+                RequestMetadata.create(clock),
+                operation);
     }
 
     private ResponseEntity<InterviewResponse> invoke(

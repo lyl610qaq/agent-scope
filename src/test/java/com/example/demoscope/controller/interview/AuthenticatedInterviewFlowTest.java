@@ -1,7 +1,7 @@
 package com.example.demoscope.controller.interview;
 
 import com.example.demoscope.testsupport.interview.MutableInterviewRepository;
-import com.example.demoscope.biz.auth.AuthenticatedUserContext;
+import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
 import com.example.demoscope.controller.interview.InterviewController;
 import com.example.demoscope.service.interview.InterviewService;
@@ -69,7 +69,8 @@ class AuthenticatedInterviewFlowTest {
         mockMvc = MockMvcBuilders.standaloneSetup(
                         new InterviewController(
                                 service,
-                                new TokenUserContext()))
+                                new TokenUserContext(),
+                                Clock.systemUTC()))
                 .build();
     }
 
@@ -445,11 +446,21 @@ class AuthenticatedInterviewFlowTest {
     }
 
     private static final class TokenUserContext
-            implements AuthenticatedUserContext {
+            implements CurrentUserProvider {
 
         @Override
         public String requireUserId(HttpServletRequest request) {
             return switch (request.getHeader("Authorization")) {
+                case TOKEN -> "user-42";
+                case OTHER_TOKEN -> "user-99";
+                default -> throw new UnauthenticatedUserException(
+                        "invalid authentication token");
+            };
+        }
+
+        @Override
+        public String requireUserId(String rawToken) {
+            return switch (rawToken) {
                 case TOKEN -> "user-42";
                 case OTHER_TOKEN -> "user-99";
                 default -> throw new UnauthenticatedUserException(

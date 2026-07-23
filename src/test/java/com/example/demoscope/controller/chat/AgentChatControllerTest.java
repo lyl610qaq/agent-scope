@@ -1,8 +1,13 @@
 package com.example.demoscope.controller.chat;
 
 import com.example.demoscope.service.chat.AgentChatService;
-import com.example.demoscope.biz.auth.AuthenticatedUserContext;
+import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
+import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.controller.auth.AuthenticationExceptionHandler;
+import com.example.demoscope.common.request.RequestMetadataContextHolder;
+import com.example.demoscope.domain.auth.AuthenticationServiceUnavailableException;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
+import com.example.demoscope.domain.request.RequestMetadata;
 import com.example.demoscope.testsupport.TestRedissonConfig;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,8 +21,15 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -36,18 +48,19 @@ class AgentChatControllerTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private FakeAuthenticatedUserContext authenticatedUserContext;
+    private FakeCurrentUserProvider currentUserProvider;
 
     @Autowired
     private CapturingAgentChatService agentChatService;
 
     @BeforeEach
     void resetFakes() {
-        authenticatedUserContext.fail = false;
+        currentUserProvider.failure = null;
         agentChatService.fail = false;
         agentChatService.lastUserId = null;
         agentChatService.lastConversationId = null;
         agentChatService.lastMessage = null;
+        agentChatService.lastMetadata = null;
     }
 
     @Test
@@ -67,7 +80,13 @@ class AgentChatControllerTest {
                 .andExpect(content().string(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("config.embeddingModel"))))
                 .andExpect(content().string(
-                        org.hamcrest.Matchers.containsString("config.ruoyiAuth")));
+                        org.hamcrest.Matchers.containsString("config.ruoyiAuth")))
+                .andExpect(content().string(
+                        org.hamcrest.Matchers.containsString("config.authEnabled")))
+                .andExpect(result -> assertTrue(
+                        result.getResponse()
+                                .getContentAsString(StandardCharsets.UTF_8)
+                                .contains("短期记忆在 Redis 中滚动保留 7 天")));
     }
 
     @Test
@@ -116,7 +135,8 @@ class AgentChatControllerTest {
 
     @Test
     void chatRejectsMissingToken() throws Exception {
-        authenticatedUserContext.fail = true;
+        currentUserProvider.failure =
+                new UnauthenticatedUserException("invalid token");
 
         mockMvc.perform(post("/api/chat")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -127,6 +147,79 @@ class AgentChatControllerTest {
                                 }
                                 """))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void chatReturnsServiceUnavailableWhenAuthenticationBackendFails()
+            throws Exception {
+        currentUserProvider.failure =
+                new AuthenticationServiceUnavailableException(
+                        "authentication service unavailable");
+
+        mockMvc.perform(post("/api/chat")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "conversationId": "conversation-a",
+                                  "message": "Hello"
+                                }
+                                """))
+                .andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    void anonymousProviderAllowsRequestWithoutToken() throws Exception {
+        CapturingAgentChatService service = new CapturingAgentChatService();
+        MockMvc anonymousMvc = MockMvcBuilders.standaloneSetup(
+                        new AgentChatController(
+                                service,
+                                new AnonymousCurrentUserProvider("anonymous"),
+                                fixedClock()))
+                .setControllerAdvice(new AuthenticationExceptionHandler())
+                .build();
+
+        anonymousMvc.perform(post("/api/chat")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "conversationId": "conversation-a",
+                                  "message": "Hello"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        assertEquals("anonymous", service.lastUserId);
+    }
+
+    @Test
+    void controllerCreatesRequestMetadataBeforeCallingService()
+            throws Exception {
+        CapturingAgentChatService service = new CapturingAgentChatService();
+        MockMvc contextMvc = MockMvcBuilders.standaloneSetup(
+                        new AgentChatController(
+                                service,
+                                new AnonymousCurrentUserProvider("anonymous"),
+                                fixedClock()))
+                .setControllerAdvice(new AuthenticationExceptionHandler())
+                .build();
+
+        contextMvc.perform(post("/api/chat")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "conversationId": "conversation-a",
+                                  "message": "Hello"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        assertEquals(fixedClock().instant(), service.lastMetadata.requestAt());
+    }
+
+    private Clock fixedClock() {
+        return Clock.fixed(
+                Instant.parse("2026-07-21T02:00:00Z"),
+                ZoneOffset.UTC);
     }
 
     @Test
@@ -149,8 +242,8 @@ class AgentChatControllerTest {
 
         @Bean
         @Primary
-        FakeAuthenticatedUserContext testAuthenticatedUserContext() {
-            return new FakeAuthenticatedUserContext();
+        FakeCurrentUserProvider testCurrentUserProvider() {
+            return new FakeCurrentUserProvider();
         }
 
         @Bean
@@ -160,14 +253,18 @@ class AgentChatControllerTest {
         }
     }
 
-    static final class FakeAuthenticatedUserContext implements AuthenticatedUserContext {
-        boolean fail;
+    static final class FakeCurrentUserProvider implements CurrentUserProvider {
+        RuntimeException failure;
 
         @Override
         public String requireUserId(HttpServletRequest request) {
-            if (fail) {
-                throw new UnauthenticatedUserException("invalid token");
-            }
+            if (failure != null) throw failure;
+            return "user-42";
+        }
+
+        @Override
+        public String requireUserId(String rawToken) {
+            if (failure != null) throw failure;
             return "user-42";
         }
     }
@@ -177,6 +274,7 @@ class AgentChatControllerTest {
         String lastUserId;
         String lastConversationId;
         String lastMessage;
+        RequestMetadata lastMetadata;
 
         @Override
         public String chat(String userId, String conversationId, String message) {
@@ -186,6 +284,8 @@ class AgentChatControllerTest {
             this.lastUserId = userId;
             this.lastConversationId = conversationId;
             this.lastMessage = message;
+            this.lastMetadata = RequestMetadataContextHolder.current()
+                    .orElse(null);
             return "ok";
         }
     }

@@ -1,0 +1,179 @@
+package com.example.demoscope.common.tool;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public final class SensitiveJsonSanitizer {
+
+    public static final int DEFAULT_MAX_LENGTH = 200_000;
+
+    private static final String REDACTED = "[REDACTED]";
+    private static final String TRUNCATED = "[TRUNCATED]";
+    private static final Set<String> SENSITIVE_KEYS = Set.of(
+            "authorization",
+            "proxyauthorization",
+            "apikey",
+            "xapikey",
+            "xauthtoken",
+            "password",
+            "passwd",
+            "accesstoken",
+            "refreshtoken",
+            "token",
+            "secret",
+            "clientsecret",
+            "databasepassword",
+            "dbpassword",
+            "jdbcpassword",
+            "cookie",
+            "setcookie");
+    private static final String SENSITIVE_KEY_PATTERN =
+            "authorization|proxy[-_]?authorization|api[-_]?key|x[-_]?api[-_]?key|"
+                    + "x[-_]?auth[-_]?token|password|passwd|"
+                    + "access[-_]?token|refresh[-_]?token|token|secret|client[-_]?secret|"
+                    + "database[-_]?password|db[-_]?password|jdbc[-_]?password|"
+                    + "cookie|set[-_]?cookie";
+    private static final String AUTH_SCHEME_PATTERN =
+            "(?:Bearer|Basic|Digest|Token|ApiKey)\\s+[^\\s,;\"'\\}\\]]+";
+    private static final Pattern KEY_VALUE_PATTERN = Pattern.compile(
+            "(?i)(\"?(?:"
+                    + SENSITIVE_KEY_PATTERN
+                    + ")\"?\\s*[:=]\\s*)"
+                    + "(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|"
+                    + AUTH_SCHEME_PATTERN
+                    + "|"
+                    + "[^\\s,;\\}\\]]+)");
+    private static final Pattern AUTH_CREDENTIAL_PATTERN = Pattern.compile(
+            "(?i)\\b(" + AUTH_SCHEME_PATTERN + ")");
+    private static final Pattern AUTHORIZATION_ASSIGNMENT_PATTERN = Pattern.compile(
+            "(?i)(\\b(?:proxy[-_]?authorization|authorization)\\b\\s*[:=]\\s*)"
+                    + "[^\\r\\n]*");
+
+    private final ObjectMapper objectMapper;
+    private final int maxLength;
+
+    public SensitiveJsonSanitizer(ObjectMapper objectMapper) {
+        this(objectMapper, DEFAULT_MAX_LENGTH);
+    }
+
+    public SensitiveJsonSanitizer(
+            ObjectMapper objectMapper,
+            int maxLength) {
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
+        if (maxLength <= TRUNCATED.length()) {
+            throw new IllegalArgumentException(
+                    "maxLength must be greater than the truncation marker");
+        }
+        this.maxLength = maxLength;
+    }
+
+    public String sanitize(String value) {
+        String nonNullValue = Objects.requireNonNull(value, "value");
+        String bounded = truncate(nonNullValue);
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(bounded);
+        }
+        catch (JsonProcessingException exception) {
+            return sanitizePlainText(bounded);
+        }
+        if (root == null) {
+            return bounded;
+        }
+
+        Change change = new Change();
+        JsonNode sanitized = sanitizeNode(root.deepCopy(), change);
+        if (!change.changed) {
+            return bounded;
+        }
+        return truncate(sanitized.toString());
+    }
+
+    public String sanitizePlainText(String value) {
+        return truncate(sanitizeText(truncate(Objects.requireNonNull(value, "value"))));
+    }
+
+    private JsonNode sanitizeNode(JsonNode node, Change change) {
+        if (node.isObject()) {
+            ObjectNode object = (ObjectNode) node;
+            List<String> fieldNames = new ArrayList<>();
+            object.fieldNames().forEachRemaining(fieldNames::add);
+            for (String fieldName : fieldNames) {
+                JsonNode child = object.get(fieldName);
+                if (isSensitiveKey(fieldName)) {
+                    object.set(fieldName, TextNode.valueOf(REDACTED));
+                    change.changed = true;
+                }
+                else {
+                    object.set(fieldName, sanitizeNode(child, change));
+                }
+            }
+            return object;
+        }
+        if (node.isArray()) {
+            ArrayNode array = (ArrayNode) node;
+            for (int index = 0; index < array.size(); index++) {
+                array.set(index, sanitizeNode(array.get(index), change));
+            }
+            return array;
+        }
+        if (node.isTextual()) {
+            String sanitized = sanitizeText(node.textValue());
+            if (!sanitized.equals(node.textValue())) {
+                change.changed = true;
+                return TextNode.valueOf(sanitized);
+            }
+        }
+        return node;
+    }
+
+    private boolean isSensitiveKey(String key) {
+        String normalized = key.toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]", "");
+        return SENSITIVE_KEYS.contains(normalized);
+    }
+
+    private String sanitizeText(String value) {
+        String authorizationSanitized = AUTHORIZATION_ASSIGNMENT_PATTERN.matcher(value)
+                .replaceAll(match -> Matcher.quoteReplacement(
+                        match.group(1) + "\"" + REDACTED + "\""));
+        String keySanitized = replaceSensitiveAssignments(authorizationSanitized);
+        return AUTH_CREDENTIAL_PATTERN.matcher(keySanitized)
+                .replaceAll(Matcher.quoteReplacement(REDACTED));
+    }
+
+    private String replaceSensitiveAssignments(String value) {
+        Matcher matcher = KEY_VALUE_PATTERN.matcher(value);
+        StringBuffer sanitized = new StringBuffer();
+        while (matcher.find()) {
+            matcher.appendReplacement(
+                    sanitized,
+                    Matcher.quoteReplacement(matcher.group(1) + "\"" + REDACTED + "\""));
+        }
+        matcher.appendTail(sanitized);
+        return sanitized.toString();
+    }
+
+    private String truncate(String value) {
+        if (value.length() <= maxLength) {
+            return value;
+        }
+        return value.substring(0, maxLength - TRUNCATED.length()) + TRUNCATED;
+    }
+
+    private static final class Change {
+
+        private boolean changed;
+    }
+}

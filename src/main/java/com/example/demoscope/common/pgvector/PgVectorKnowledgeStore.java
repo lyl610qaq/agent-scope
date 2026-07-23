@@ -20,6 +20,15 @@ public class PgVectorKnowledgeStore implements KnowledgeRetriever {
             order by embedding <=> ?::vector
             limit ?
             """;
+    private static final String SEARCH_BY_DOMAIN_SQL = """
+            select source,
+                   content,
+                   1 - (embedding <=> ?::vector) as similarity
+            from knowledge_chunks
+            where domain = ?
+            order by embedding <=> ?::vector
+            limit ?
+            """;
 
     private final JdbcOperations jdbc;
     private final RetrievalSettings settings;
@@ -32,16 +41,23 @@ public class PgVectorKnowledgeStore implements KnowledgeRetriever {
     @Override
     public List<KnowledgeChunk> retrieve(SemanticQuery query) {
         String vector = serializeVector(query.embedding());
-        List<ScoredKnowledgeChunk> candidates = jdbc.query(
-                SEARCH_SQL,
-                (resultSet, rowNumber) -> new ScoredKnowledgeChunk(
-                        new KnowledgeChunk(
-                                resultSet.getString("source"),
-                                resultSet.getString("content")),
-                        resultSet.getDouble("similarity")),
-                vector,
-                vector,
-                settings.vectorTopK());
+        List<ScoredKnowledgeChunk> candidates;
+        if (query.domain() == null) {
+            candidates = jdbc.query(
+                    SEARCH_SQL,
+                    this::mapCandidate,
+                    vector,
+                    vector,
+                    settings.vectorTopK());
+        } else {
+            candidates = jdbc.query(
+                    SEARCH_BY_DOMAIN_SQL,
+                    this::mapCandidate,
+                    vector,
+                    query.domain(),
+                    vector,
+                    settings.vectorTopK());
+        }
 
         return candidates.stream()
                 .filter(candidate -> candidate.similarity() >= settings.minScore())
@@ -54,6 +70,14 @@ public class PgVectorKnowledgeStore implements KnowledgeRetriever {
     public void initializeSchema() {
         jdbc.execute("create extension if not exists vector");
         jdbc.execute(createTableSql());
+        jdbc.execute("""
+                alter table knowledge_chunks
+                add column if not exists domain text not null default 'default'
+                """);
+        jdbc.execute("""
+                create index if not exists knowledge_chunks_domain_idx
+                on knowledge_chunks (domain)
+                """);
     }
 
     private String createTableSql() {
@@ -61,6 +85,7 @@ public class PgVectorKnowledgeStore implements KnowledgeRetriever {
                 create table if not exists knowledge_chunks (
                     id bigserial primary key,
                     source text not null,
+                    domain text not null default 'default',
                     chunk_index integer not null,
                     content text not null,
                     checksum char(64) not null,
@@ -69,6 +94,16 @@ public class PgVectorKnowledgeStore implements KnowledgeRetriever {
                     unique (source, chunk_index)
                 )
                 """.formatted(EMBEDDING_DIMENSIONS);
+    }
+
+    private ScoredKnowledgeChunk mapCandidate(
+            java.sql.ResultSet resultSet,
+            int rowNumber) throws java.sql.SQLException {
+        return new ScoredKnowledgeChunk(
+                new KnowledgeChunk(
+                        resultSet.getString("source"),
+                        resultSet.getString("content")),
+                resultSet.getDouble("similarity"));
     }
 
     public static String serializeVector(float[] vector) {

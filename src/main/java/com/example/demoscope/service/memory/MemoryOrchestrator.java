@@ -2,6 +2,7 @@ package com.example.demoscope.service.memory;
 
 import com.example.demoscope.biz.memory.LongTermMemoryPolicy;
 import com.example.demoscope.common.embedding.EmbeddingClient;
+import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.domain.rag.KnowledgeChunk;
 import com.example.demoscope.domain.rag.KnowledgeRetriever;
 import com.example.demoscope.domain.rag.SemanticQuery;
@@ -12,6 +13,7 @@ import com.example.demoscope.domain.memory.LongTermMemoryRepository;
 import com.example.demoscope.domain.memory.MemoryContext;
 import com.example.demoscope.domain.memory.MemoryTurn;
 import com.example.demoscope.domain.memory.ShortTermMemoryStore;
+import com.example.demoscope.domain.request.RequestMetadata;
 import java.time.Clock;
 import java.util.List;
 
@@ -28,6 +30,7 @@ public class MemoryOrchestrator {
     private final LongTermMemoryExtractor longTermMemoryExtractor;
     private final LongTermMemoryPolicy longTermMemoryPolicy;
     private final EmbeddingClient embeddingClient;
+    private final int maxTurns;
     private final Clock clock;
 
     public MemoryOrchestrator(
@@ -37,6 +40,7 @@ public class MemoryOrchestrator {
             LongTermMemoryExtractor longTermMemoryExtractor,
             LongTermMemoryPolicy longTermMemoryPolicy,
             EmbeddingClient embeddingClient,
+            int maxTurns,
             Clock clock) {
         this.shortTermMemoryStore = shortTermMemoryStore;
         this.longTermMemoryRepository = longTermMemoryRepository;
@@ -44,11 +48,20 @@ public class MemoryOrchestrator {
         this.longTermMemoryExtractor = longTermMemoryExtractor;
         this.longTermMemoryPolicy = longTermMemoryPolicy;
         this.embeddingClient = embeddingClient;
+        if (maxTurns <= 0) {
+            throw new IllegalArgumentException("maxTurns must be positive");
+        }
+        this.maxTurns = maxTurns;
         this.clock = clock;
     }
 
     public MemoryContext prepare(String userId, String conversationId, String query) {
-        List<MemoryTurn> shortTerm = safelyReadShortTerm(userId, conversationId);
+        RequestMetadata request =
+                RequestMetadataContextHolder.currentOrCreate(clock);
+        List<MemoryTurn> shortTerm = safelyReadShortTerm(
+                userId,
+                conversationId,
+                request);
         SemanticQuery semanticQuery;
         try {
             semanticQuery = new SemanticQuery(query, embeddingClient.embed(query));
@@ -67,7 +80,13 @@ public class MemoryOrchestrator {
             String conversationId,
             String userMessage,
             String assistantMessage) {
-        MemoryTurn turn = new MemoryTurn(userMessage, assistantMessage, clock.instant());
+        RequestMetadata request =
+                RequestMetadataContextHolder.currentOrCreate(clock);
+        MemoryTurn turn = new MemoryTurn(
+                request.requestId(),
+                userMessage,
+                assistantMessage,
+                request.requestAt());
         try {
             shortTermMemoryStore.append(userId, conversationId, turn);
         } catch (RuntimeException ex) {
@@ -98,9 +117,16 @@ public class MemoryOrchestrator {
         }
     }
 
-    private List<MemoryTurn> safelyReadShortTerm(String userId, String conversationId) {
+    private List<MemoryTurn> safelyReadShortTerm(
+            String userId,
+            String conversationId,
+            RequestMetadata request) {
         try {
-            return shortTermMemoryStore.recent(userId, conversationId);
+            return shortTermMemoryStore.recent(
+                    userId,
+                    conversationId,
+                    request.requestAt(),
+                    maxTurns);
         } catch (RuntimeException ex) {
             log.warn(
                     "Failed to read short-term memory for user {} conversation {}",

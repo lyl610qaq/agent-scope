@@ -1,7 +1,6 @@
 package com.example.demoscope.config.auth;
 
 import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
-import com.example.demoscope.biz.auth.AuthenticatedUserContext;
 import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.constant.auth.AuthConstants;
 import org.slf4j.Logger;
@@ -31,12 +30,5 @@ public class AuthenticationConfig {
                 properties.getAnonymousUserId());
         return new AnonymousCurrentUserProvider(
                 properties.getAnonymousUserId());
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(AuthenticatedUserContext.class)
-    AuthenticatedUserContext authenticatedUserContextAdapter(
-            CurrentUserProvider currentUserProvider) {
-        return currentUserProvider::requireUserId;
     }
 }

@@ -31,6 +31,11 @@ class StreamMessageTest {
         assertEquals(
                 "{\"type\":\"error\",\"message\":\"failed\"}",
                 objectMapper.writeValueAsString(StreamMessage.error("failed")));
+        assertEquals(
+                "{\"type\":\"error\",\"message\":\"invalid authentication token\",\"status\":\"UNAUTHORIZED\"}",
+                objectMapper.writeValueAsString(StreamMessage.error(
+                        "UNAUTHORIZED",
+                        "invalid authentication token")));
     }
 
     private record Snapshot(String answer) {

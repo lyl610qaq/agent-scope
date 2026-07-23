@@ -1,18 +1,32 @@
 package com.example.demoscope.common.llm;
 
-import com.example.demoscope.common.llm.ChatTextModel;
+import com.example.demoscope.biz.tool.ToolCallingModelService;
+import com.example.demoscope.common.tool.ToolCallContext;
+import com.example.demoscope.common.tool.ToolCallContextHolder;
+import com.example.demoscope.common.tool.ToolCallEventSink;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.function.Supplier;
 
 public final class InterviewAiJsonClient {
 
-    private final ChatTextModel model;
+    private final ToolCallingModelService toolCallingModelService;
+    private final ChatTextModel legacyModel;
     private final ObjectMapper objectMapper;
 
     public InterviewAiJsonClient(
-            ChatTextModel model,
+            ToolCallingModelService toolCallingModelService,
             ObjectMapper objectMapper) {
-        this.model = model;
+        this.toolCallingModelService = toolCallingModelService;
+        this.legacyModel = null;
+        this.objectMapper = objectMapper;
+    }
+
+    public InterviewAiJsonClient(
+            ChatTextModel legacyModel,
+            ObjectMapper objectMapper) {
+        this.toolCallingModelService = null;
+        this.legacyModel = legacyModel;
         this.objectMapper = objectMapper;
     }
 
@@ -34,13 +48,34 @@ public final class InterviewAiJsonClient {
     }
 
     private String generate(String systemPrompt, String userPrompt) {
+        Supplier<String> operation = () -> generateWithToolContext(
+                systemPrompt,
+                userPrompt);
         TokenUsageContext current = TokenUsageContextHolder.current();
         if (!"UNKNOWN".equals(current.businessType())) {
-            return model.generate(systemPrompt, userPrompt);
+            return operation.get();
         }
         return TokenUsageContextHolder.callWithContext(
                 new TokenUsageContext(null, null, "INTERVIEW", null),
-                () -> model.generate(systemPrompt, userPrompt));
+                operation);
+    }
+
+    private String generateWithToolContext(
+            String systemPrompt,
+            String userPrompt) {
+        ToolCallContext context = ToolCallContextHolder.current();
+        if ("UNKNOWN".equals(context.businessType())) {
+            context = new ToolCallContext(
+                    null,
+                    null,
+                    "INTERVIEW",
+                    null,
+                    ToolCallEventSink.noop());
+        }
+        if (toolCallingModelService == null) {
+            return legacyModel.generate(systemPrompt, userPrompt);
+        }
+        return toolCallingModelService.generate(systemPrompt, userPrompt, context);
     }
 
     public static final class InvalidOutputException extends RuntimeException {

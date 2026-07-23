@@ -1,7 +1,12 @@
 package com.example.demoscope.controller.interview;
 
-import com.example.demoscope.biz.auth.AuthenticatedUserContext;
+import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
+import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.controller.auth.AuthenticationExceptionHandler;
+import com.example.demoscope.common.request.RequestMetadataContextHolder;
+import com.example.demoscope.domain.auth.AuthenticationServiceUnavailableException;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
+import com.example.demoscope.domain.request.RequestMetadata;
 import com.example.demoscope.controller.interview.InterviewController;
 import com.example.demoscope.service.interview.InterviewService;
 import com.example.demoscope.domain.interview.InterviewAnswer;
@@ -10,6 +15,7 @@ import com.example.demoscope.domain.interview.InterviewReport;
 import com.example.demoscope.domain.interview.InterviewServiceException;
 import com.example.demoscope.domain.interview.InterviewSession;
 import com.example.demoscope.domain.interview.InterviewSnapshot;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -20,8 +26,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,7 +57,11 @@ class InterviewControllerTest {
         service = mock(InterviewService.class);
         userContext = new HeaderUserContext();
         mockMvc = MockMvcBuilders.standaloneSetup(
-                        new InterviewController(service, userContext))
+                        new InterviewController(
+                                service,
+                                userContext,
+                                fixedClock()))
+                .setControllerAdvice(new AuthenticationExceptionHandler())
                 .build();
     }
 
@@ -167,6 +180,53 @@ class InterviewControllerTest {
     void missingTokenReturnsUnauthorized() throws Exception {
         mockMvc.perform(get("/api/interviews/current"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void authenticationBackendFailureReturnsServiceUnavailable()
+            throws Exception {
+        userContext.unavailable = true;
+
+        mockMvc.perform(get("/api/interviews/current")
+                        .header("Authorization", "Bearer token-123"))
+                .andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    void anonymousProviderAllowsInterviewWithoutToken() throws Exception {
+        InterviewService anonymousService = mock(InterviewService.class);
+        when(anonymousService.current("anonymous"))
+                .thenReturn(inProgressMain());
+        MockMvc anonymousMvc = MockMvcBuilders.standaloneSetup(
+                        new InterviewController(
+                                anonymousService,
+                                new AnonymousCurrentUserProvider("anonymous"),
+                                fixedClock()))
+                .setControllerAdvice(new AuthenticationExceptionHandler())
+                .build();
+
+        anonymousMvc.perform(get("/api/interviews/current"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void controllerCreatesRequestMetadataBeforeCallingService()
+            throws Exception {
+        AtomicReference<RequestMetadata> metadata = new AtomicReference<>();
+        when(service.current(USER_ID)).thenAnswer(invocation -> {
+            metadata.set(RequestMetadataContextHolder.current().orElseThrow());
+            return inProgressMain();
+        });
+
+        mockMvc.perform(get("/api/interviews/current")
+                        .header("Authorization", "Bearer token-123"))
+                .andExpect(status().isOk());
+
+        assertEquals(fixedClock().instant(), metadata.get().requestAt());
+    }
+
+    private Clock fixedClock() {
+        return Clock.fixed(NOW, ZoneOffset.UTC);
     }
 
     @Test
@@ -407,12 +467,31 @@ class InterviewControllerTest {
     }
 
     private static final class HeaderUserContext
-            implements AuthenticatedUserContext {
+            implements CurrentUserProvider {
+
+        private boolean unavailable;
 
         @Override
         public String requireUserId(HttpServletRequest request) {
+            if (unavailable) {
+                throw new AuthenticationServiceUnavailableException(
+                        "authentication service unavailable");
+            }
             if (!"Bearer token-123".equals(
                     request.getHeader("Authorization"))) {
+                throw new UnauthenticatedUserException(
+                        "invalid authentication token");
+            }
+            return USER_ID;
+        }
+
+        @Override
+        public String requireUserId(String rawToken) {
+            if (unavailable) {
+                throw new AuthenticationServiceUnavailableException(
+                        "authentication service unavailable");
+            }
+            if (!"Bearer token-123".equals(rawToken)) {
                 throw new UnauthenticatedUserException(
                         "invalid authentication token");
             }

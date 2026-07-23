@@ -1,6 +1,7 @@
 package com.example.demoscope.biz.memory;
 
 import com.example.demoscope.biz.interview.MemoryWriteDecision;
+import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.domain.interview.InterviewMemoryWriter;
 import com.example.demoscope.domain.interview.InterviewSnapshot;
 import com.example.demoscope.biz.memory.LongTermMemoryPolicy;
@@ -9,6 +10,7 @@ import com.example.demoscope.domain.memory.LongTermMemoryCategory;
 import com.example.demoscope.domain.memory.LongTermMemoryRepository;
 import com.example.demoscope.domain.memory.MemoryTurn;
 import com.example.demoscope.domain.memory.ShortTermMemoryStore;
+import com.example.demoscope.domain.request.RequestMetadata;
 import java.time.Clock;
 import java.util.Objects;
 
@@ -43,15 +45,18 @@ public class DefaultInterviewMemoryWriter implements InterviewMemoryWriter {
         String userId = snapshot.session().userId();
         String conversationId =
                 InterviewMemoryContextProvider.interviewConversationId(snapshot);
+        RequestMetadata request =
+                RequestMetadataContextHolder.currentOrCreate(clock);
         for (String write : decision.shortTermWrites()) {
             try {
                 shortTermMemoryStore.append(
                         userId,
                         conversationId,
                         new MemoryTurn(
+                                request.requestId(),
                                 "interview-memory",
                                 write,
-                                clock.instant()));
+                                request.requestAt()));
             } catch (RuntimeException exception) {
                 log.warn("Interview short-term memory write failed");
             }

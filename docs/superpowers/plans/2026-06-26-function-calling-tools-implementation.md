@@ -1,6 +1,6 @@
 # Function Calling 工具体系 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox syntax for tracking.
 
 **Goal:** 为 chat 和 interview 接入模型 Function Calling，统一封装 Tavily 证据搜索、RAG 知识库查询和数据库只读白名单查询，并记录每次工具调用的原始请求与结果。
 
@@ -108,7 +108,7 @@
 - Test: `src/test/java/com/example/demoscope/biz/tool/FunctionToolRegistryTest.java`
 - Test: `src/test/java/com/example/demoscope/common/tool/ToolCallContextHolderTest.java`
 
-- [ ] **Step 1: 写注册表失败测试**
+- [x] **Step 1: 写注册表失败测试**
 
 测试要覆盖：按名称找到工具、未知工具失败、重复工具名失败。
 
@@ -151,7 +151,7 @@ class FunctionToolRegistryTest {
 }
 ```
 
-- [ ] **Step 2: 写 ThreadLocal 上下文失败测试**
+- [x] **Step 2: 写 ThreadLocal 上下文失败测试**
 
 ```java
 class ToolCallContextHolderTest {
@@ -173,7 +173,7 @@ class ToolCallContextHolderTest {
 }
 ```
 
-- [ ] **Step 3: 实现协议最小代码**
+- [x] **Step 3: 实现协议最小代码**
 
 关键类型签名：
 
@@ -254,7 +254,7 @@ public interface ToolCallEventSink {
 }
 ```
 
-- [ ] **Step 4: 运行任务 1 测试**
+- [x] **Step 4: 运行任务 1 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -274,7 +274,7 @@ Expected: PASS。
 - Test: `src/test/java/com/example/demoscope/common/jdbc/JdbcToolSchemaInitializerTest.java`
 - Test: `src/test/java/com/example/demoscope/common/jdbc/JdbcToolCallRecorderTest.java`
 
-- [ ] **Step 1: 写 Schema 初始化失败测试**
+- [x] **Step 1: 写 Schema 初始化失败测试**
 
 使用 Mockito 验证 `create table if not exists` 覆盖四张表。
 
@@ -296,7 +296,7 @@ class JdbcToolSchemaInitializerTest {
 }
 ```
 
-- [ ] **Step 2: 写工具调用记录失败测试**
+- [x] **Step 2: 写工具调用记录失败测试**
 
 ```java
 class JdbcToolCallRecorderTest {
@@ -330,7 +330,7 @@ class JdbcToolCallRecorderTest {
 }
 ```
 
-- [ ] **Step 3: 实现 Schema**
+- [x] **Step 3: 实现 Schema**
 
 `JdbcToolSchemaInitializer.initializeSchema()` 创建：
 
@@ -401,11 +401,11 @@ create table if not exists ai_evidence_search_records (
 )
 ```
 
-- [ ] **Step 4: 实现 `JdbcToolCallRecorder`**
+- [x] **Step 4: 实现 `JdbcToolCallRecorder`**
 
 `ToolCallRecord` 字段与表字段一一对应；`ToolCallStatus` 存入 `status.name()`。
 
-- [ ] **Step 5: 运行任务 2 测试**
+- [x] **Step 5: 运行任务 2 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -425,7 +425,7 @@ Expected: PASS。
 - Test: `src/test/java/com/example/demoscope/biz/evidence/ComponentMatcherTest.java`
 - Test: `src/test/java/com/example/demoscope/common/jdbc/JdbcComponentKnowledgeConfigRepositoryTest.java`
 
-- [ ] **Step 1: 写组件匹配失败测试**
+- [x] **Step 1: 写组件匹配失败测试**
 
 ```java
 class ComponentMatcherTest {
@@ -460,11 +460,11 @@ class ComponentMatcherTest {
 }
 ```
 
-- [ ] **Step 2: 写 JDBC 配置读取失败测试**
+- [x] **Step 2: 写 JDBC 配置读取失败测试**
 
 验证只读取 `enabled=true`，并解析 JSON 数组字段。
 
-- [ ] **Step 3: 实现 `ComponentKnowledgeConfig`**
+- [x] **Step 3: 实现 `ComponentKnowledgeConfig`**
 
 ```java
 public record ComponentKnowledgeConfig(
@@ -480,7 +480,7 @@ public record ComponentKnowledgeConfig(
 }
 ```
 
-- [ ] **Step 4: 实现内置种子写入**
+- [x] **Step 4: 实现内置种子写入**
 
 在 `JdbcToolSchemaInitializer.initializeDefaultComponentConfigs()` 中使用 `insert ... on conflict (component_code) do nothing` 初始化：
 
@@ -518,7 +518,7 @@ public record ComponentKnowledgeConfig(
 }
 ```
 
-- [ ] **Step 5: 运行任务 3 测试**
+- [x] **Step 5: 运行任务 3 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -537,7 +537,7 @@ Expected: PASS。
 - Create: `src/main/java/com/example/demoscope/common/tavily/TavilySearchResult.java`
 - Test: `src/test/java/com/example/demoscope/common/tavily/DefaultTavilySearchClientTest.java`
 
-- [ ] **Step 1: 写 Tavily 请求构造失败测试**
+- [x] **Step 1: 写 Tavily 请求构造失败测试**
 
 使用 JDK `HttpServer` 捕获请求，验证：
 
@@ -587,7 +587,7 @@ void postsSearchRequestWithBearerAuthAndDomainFilter() throws Exception {
 }
 ```
 
-- [ ] **Step 2: 实现 Tavily DTO 与客户端**
+- [x] **Step 2: 实现 Tavily DTO 与客户端**
 
 `TavilySearchRequest`：
 
@@ -611,7 +611,7 @@ public record TavilySearchRequest(
 
 如果 API key 为空，抛出 `IllegalStateException("Tavily API key is not configured")`，由工具层转为 `FAILED`。
 
-- [ ] **Step 3: 运行任务 4 测试**
+- [x] **Step 3: 运行任务 4 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -629,7 +629,7 @@ Expected: PASS。
 - Test: `src/test/java/com/example/demoscope/biz/evidence/ComponentEvidenceToolTest.java`
 - Test: `src/test/java/com/example/demoscope/common/jdbc/JdbcEvidenceSearchRecorderTest.java`
 
-- [ ] **Step 1: 写命中官方文档与 Stack Overflow 的失败测试**
+- [x] **Step 1: 写命中官方文档与 Stack Overflow 的失败测试**
 
 ```java
 @Test
@@ -655,11 +655,11 @@ void searchesOfficialDocsAndStackOverflowForMatchedComponent() {
 }
 ```
 
-- [ ] **Step 2: 写组件不明确失败测试**
+- [x] **Step 2: 写组件不明确失败测试**
 
 当 `ComponentMatcher` 返回多个组件时，工具返回 `NEED_CLARIFICATION`。
 
-- [ ] **Step 3: 实现工具定义 schema**
+- [x] **Step 3: 实现工具定义 schema**
 
 `definition()` 返回 OpenAI function schema：
 
@@ -677,7 +677,7 @@ new FunctionToolDefinition(
                 "required", List.of("question")))
 ```
 
-- [ ] **Step 4: 实现搜索逻辑**
+- [x] **Step 4: 实现搜索逻辑**
 
 执行逻辑：
 
@@ -691,7 +691,7 @@ new FunctionToolDefinition(
 8. 写 `ai_evidence_search_records`。
 9. 返回 `ToolCallResult.success(...)`。
 
-- [ ] **Step 5: 运行任务 5 测试**
+- [x] **Step 5: 运行任务 5 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -706,7 +706,7 @@ Expected: PASS。
 - Create: `src/main/java/com/example/demoscope/biz/rag/RagKnowledgeTool.java`
 - Test: `src/test/java/com/example/demoscope/biz/rag/RagKnowledgeToolTest.java`
 
-- [ ] **Step 1: 写 RAG 查询失败测试**
+- [x] **Step 1: 写 RAG 查询失败测试**
 
 ```java
 @Test
@@ -727,11 +727,11 @@ void returnsKnowledgeChunksAsToolEvidence() {
 }
 ```
 
-- [ ] **Step 2: 实现工具 schema**
+- [x] **Step 2: 实现工具 schema**
 
 工具名为 `query_rag_knowledge`，参数包含 `query`、`topK`、`domain`。
 
-- [ ] **Step 3: 实现查询逻辑**
+- [x] **Step 3: 实现查询逻辑**
 
 1. `query` 为空时返回 `NEED_CLARIFICATION`。
 2. `topK` 小于 1 时使用 5，大于配置上限时裁剪。
@@ -740,7 +740,7 @@ void returnsKnowledgeChunksAsToolEvidence() {
 5. 返回 `source` 与 `content`，每个 content 限制到 800 字符。
 6. 捕获运行时异常并返回 `FAILED`。
 
-- [ ] **Step 4: 运行任务 6 测试**
+- [x] **Step 4: 运行任务 6 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -761,7 +761,7 @@ Expected: PASS。
 - Test: `src/test/java/com/example/demoscope/biz/database/DatabaseQueryToolTest.java`
 - Test: `src/test/java/com/example/demoscope/common/jdbc/JdbcDatabaseQueryExecutorTest.java`
 
-- [ ] **Step 1: 写拒绝未知字段失败测试**
+- [x] **Step 1: 写拒绝未知字段失败测试**
 
 ```java
 @Test
@@ -781,7 +781,7 @@ void rejectsFieldsOutsideWhitelist() {
 }
 ```
 
-- [ ] **Step 2: 写自动追加用户隔离条件测试**
+- [x] **Step 2: 写自动追加用户隔离条件测试**
 
 ```java
 @Test
@@ -803,7 +803,7 @@ void appendsUserScopeFilterFromContext() {
 }
 ```
 
-- [ ] **Step 3: 写 SQL 生成测试**
+- [x] **Step 3: 写 SQL 生成测试**
 
 `JdbcDatabaseQueryExecutor` 生成参数绑定 SQL：
 
@@ -817,7 +817,7 @@ limit ?
 
 测试验证 `JdbcOperations.queryForList(sql, args...)` 参数顺序为 `FINISHED`、`user-1`、`20`。
 
-- [ ] **Step 4: 实现白名单配置记录**
+- [x] **Step 4: 实现白名单配置记录**
 
 ```java
 public record DatabaseQueryConfig(
@@ -835,7 +835,7 @@ public record DatabaseQueryConfig(
 }
 ```
 
-- [ ] **Step 5: 实现工具安全规则**
+- [x] **Step 5: 实现工具安全规则**
 
 1. `queryCode` 不存在：`FAILED`。
 2. `fields` 为空：使用配置的 `allowedFields` 前 10 个字段。
@@ -846,7 +846,7 @@ public record DatabaseQueryConfig(
 7. `limit` 不得超过 `min(request.limit, config.maxLimit, globalDefaultLimit)`。
 8. SQL 只由后端生成，工具参数中出现 `sql` 字段时直接 `FAILED`。
 
-- [ ] **Step 6: 运行任务 7 测试**
+- [x] **Step 6: 运行任务 7 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -865,7 +865,7 @@ Expected: PASS。
 - Modify: `src/main/java/com/example/demoscope/common/llm/AgentScopeChatTextModel.java`
 - Test: `src/test/java/com/example/demoscope/common/llm/AgentScopeChatTextModelToolCallTest.java`
 
-- [ ] **Step 1: 写 tool call 请求解析失败测试**
+- [x] **Step 1: 写 tool call 请求解析失败测试**
 
 本地 `HttpServer` 第一次返回 tool call，测试客户端能解析：
 
@@ -899,7 +899,7 @@ Expected: PASS。
 - request body 包含 `"tool_choice":"auto"`。
 - response 中 `toolCalls().get(0).functionName()` 是 `search_component_evidence`。
 
-- [ ] **Step 2: 定义 DTO**
+- [x] **Step 2: 定义 DTO**
 
 ```java
 public record OpenAiToolCall(
@@ -923,7 +923,7 @@ public record OpenAiChatCompletion(
 }
 ```
 
-- [ ] **Step 3: 扩展模型客户端接口**
+- [x] **Step 3: 扩展模型客户端接口**
 
 ```java
 public interface OpenAiChatCompletionClient {
@@ -939,7 +939,7 @@ public interface OpenAiChatCompletionClient {
 
 `completeStream` 第一版只负责最终答案流式输出，不解析流式 tool call；tool call 轮次由 `complete(...)` 非流式完成。
 
-- [ ] **Step 4: 修改 `AgentScopeChatTextModel`**
+- [x] **Step 4: 修改 `AgentScopeChatTextModel`**
 
 把现有 `generate`、`generateStream` 改为复用一个私有 `sendCompletion(ObjectNode requestBody, boolean streaming, Consumer<String> onDelta)`，保持现有 token usage 记录不丢。
 
@@ -964,7 +964,7 @@ tool 请求 body 结构：
 }
 ```
 
-- [ ] **Step 5: 运行任务 8 测试**
+- [x] **Step 5: 运行任务 8 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -980,7 +980,7 @@ Expected: PASS。
 - Create: `src/main/java/com/example/demoscope/biz/tool/ToolCallingPromptPolicy.java`
 - Test: `src/test/java/com/example/demoscope/biz/tool/ToolCallingModelServiceTest.java`
 
-- [ ] **Step 1: 写模型调用工具闭环失败测试**
+- [x] **Step 1: 写模型调用工具闭环失败测试**
 
 测试流程：
 
@@ -990,7 +990,7 @@ Expected: PASS。
 4. 断言最终答案来自第二次模型响应。
 5. 断言事件顺序为 started -> finished。
 
-- [ ] **Step 2: 写超过最大轮数失败测试**
+- [x] **Step 2: 写超过最大轮数失败测试**
 
 当模型连续返回 tool call 超过 `agentscope.tools.max-rounds`，服务返回固定文本：
 
@@ -998,7 +998,7 @@ Expected: PASS。
 当前无法在限定工具调用轮次内确认答案，请补充组件、业务范围或查询条件。
 ```
 
-- [ ] **Step 3: 实现 prompt policy**
+- [x] **Step 3: 实现 prompt policy**
 
 系统规则追加到原 system prompt：
 
@@ -1010,7 +1010,7 @@ Expected: PASS。
 最终回答必须列出来源 URL、知识库来源或数据库查询依据。
 ```
 
-- [ ] **Step 4: 实现工具循环**
+- [x] **Step 4: 实现工具循环**
 
 伪代码：
 
@@ -1035,11 +1035,11 @@ for (int round = 0; round < maxRounds; round++) {
 return "当前无法在限定工具调用轮次内确认答案，请补充组件、业务范围或查询条件。";
 ```
 
-- [ ] **Step 5: 实现流式最终回答**
+- [x] **Step 5: 实现流式最终回答**
 
-`generateStream(...)` 先用非流式 `complete(...)` 完成 tool call 轮次；当最后一轮不再需要工具时，用包含 tool result 的 messages 调用 `model.completeStream(messages, onDelta)`，并把 delta 拼接为返回值。
+`generateStream(...)` 先用非流式 `complete(...)` 完成 tool call 轮次；当最后一轮不再需要工具时，直接把该 completion 的 content 推送给 `onDelta` 并作为返回值，不再二次请求模型，避免 token 记录重复和最终回答不一致。
 
-- [ ] **Step 6: 运行任务 9 测试**
+- [x] **Step 6: 运行任务 9 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -1055,15 +1055,15 @@ Expected: PASS。
 - Modify: `src/main/java/com/example/demoscope/config/memory/AgentMemoryConfig.java`
 - Test: `src/test/java/com/example/demoscope/config/tool/ToolCallingConfigTest.java`
 
-- [ ] **Step 1: 写无 Tavily key 不启动失败的配置测试**
+- [x] **Step 1: 写无 Tavily key 不启动失败的配置测试**
 
 `ApplicationContextRunner` 设置 `agentscope.tools.enabled=true` 但不配置 `agentscope.tavily.api-key`，断言 context 启动成功，`ComponentEvidenceTool` 存在，执行工具时返回 `FAILED`。
 
-- [ ] **Step 2: 写 JdbcOperations 存在时初始化 schema 测试**
+- [x] **Step 2: 写 JdbcOperations 存在时初始化 schema 测试**
 
 验证 `JdbcToolSchemaInitializer.initializeSchema()` 被调用。
 
-- [ ] **Step 3: 实现配置 bean**
+- [x] **Step 3: 实现配置 bean**
 
 `ToolCallingConfig` 提供：
 
@@ -1085,7 +1085,7 @@ Expected: PASS。
 - 无 `JdbcOperations` 时配置读取仓库返回空列表，记录器为 no-op。
 - 无 Tavily key 时 Tavily 客户端对象可创建，但 `search(...)` 抛出配置错误，由工具转为 `FAILED`。
 
-- [ ] **Step 4: 运行任务 10 测试**
+- [x] **Step 4: 运行任务 10 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -1102,7 +1102,7 @@ Expected: PASS。
 - Test: `src/test/java/com/example/demoscope/service/chat/OpenAiAgentChatServiceToolCallingTest.java`
 - Test: `src/test/java/com/example/demoscope/service/chat/StreamingAgentChatServiceToolCallingTest.java`
 
-- [ ] **Step 1: 写同步 chat 工具上下文测试**
+- [x] **Step 1: 写同步 chat 工具上下文测试**
 
 断言 `ToolCallingModelService.generate(...)` 收到：
 
@@ -1111,7 +1111,7 @@ Expected: PASS。
 - `businessType=CHAT`
 - `businessId=null`
 
-- [ ] **Step 2: 写流式 chat 工具事件测试**
+- [x] **Step 2: 写流式 chat 工具事件测试**
 
 Fake `ToolCallingModelService.generateStream(...)` 调用 event sink：
 
@@ -1123,7 +1123,7 @@ onDelta.accept("answer");
 
 断言服务返回完整 answer，并把 delta 交给外层消费者。
 
-- [ ] **Step 3: 修改 `OpenAiAgentChatService`**
+- [x] **Step 3: 修改 `OpenAiAgentChatService`**
 
 把：
 
@@ -1140,7 +1140,7 @@ String answer = toolCallingModelService.generate(
         new ToolCallContext(userId, conversationId, "CHAT", null, ToolCallEventSink.noop()));
 ```
 
-- [ ] **Step 4: 修改 `StreamingAgentChatService`**
+- [x] **Step 4: 修改 `StreamingAgentChatService`**
 
 增加重载：
 
@@ -1155,7 +1155,7 @@ public String chat(
 
 原方法保留，内部传 `ToolCallEventSink.noop()`。
 
-- [ ] **Step 5: 运行任务 11 测试**
+- [x] **Step 5: 运行任务 11 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -1173,7 +1173,7 @@ Expected: PASS。
 - Test: `src/test/java/com/example/demoscope/common/llm/InterviewAiJsonClientToolCallingTest.java`
 - Test: `src/test/java/com/example/demoscope/service/interview/InterviewServiceToolCallingContextTest.java`
 
-- [ ] **Step 1: 写 InterviewAiJsonClient 工具调用测试**
+- [x] **Step 1: 写 InterviewAiJsonClient 工具调用测试**
 
 Fake `ToolCallingModelService.generate(...)` 返回 JSON：
 
@@ -1183,7 +1183,7 @@ Fake `ToolCallingModelService.generate(...)` 返回 JSON：
 
 断言 `InterviewAiJsonClient.call(...)` 仍能解析目标类型。
 
-- [ ] **Step 2: 写 interview 上下文测试**
+- [x] **Step 2: 写 interview 上下文测试**
 
 创建 interview 后生成题目时，断言工具上下文为：
 
@@ -1191,7 +1191,7 @@ Fake `ToolCallingModelService.generate(...)` 返回 JSON：
 - `userId` 为当前用户
 - `businessId` 为 interviewId
 
-- [ ] **Step 3: 修改 `InterviewAiJsonClient`**
+- [x] **Step 3: 修改 `InterviewAiJsonClient`**
 
 构造函数改为接收 `ToolCallingModelService`，保留 `ObjectMapper`。`generate(...)` 中：
 
@@ -1203,7 +1203,7 @@ if ("UNKNOWN".equals(context.businessType())) {
 return toolCallingModelService.generate(systemPrompt, userPrompt, context);
 ```
 
-- [ ] **Step 4: 修改 `InterviewService.withInterviewTokenUsageContext`**
+- [x] **Step 4: 修改 `InterviewService.withInterviewTokenUsageContext`**
 
 同时设置 `TokenUsageContextHolder` 和 `ToolCallContextHolder`，事件 sink 从当前上下文继承：
 
@@ -1216,11 +1216,11 @@ ToolCallContext toolContext = new ToolCallContext(
         ToolCallContextHolder.current().eventSink());
 ```
 
-- [ ] **Step 5: 修改 `InterviewStreamingFacade`**
+- [x] **Step 5: 修改 `InterviewStreamingFacade`**
 
 增加带 `ToolCallEventSink` 的重载方法，WebSocket 调用这些重载，HTTP 同步接口仍走 no-op。
 
-- [ ] **Step 6: 运行任务 12 测试**
+- [x] **Step 6: 运行任务 12 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -1239,7 +1239,7 @@ Expected: PASS。
 - Test: `src/test/java/com/example/demoscope/controller/chat/ChatWebSocketHandlerToolCallTest.java`
 - Test: `src/test/java/com/example/demoscope/controller/interview/InterviewWebSocketHandlerToolCallTest.java`
 
-- [ ] **Step 1: 写 StreamMessage 测试**
+- [x] **Step 1: 写 StreamMessage 测试**
 
 ```java
 @Test
@@ -1258,7 +1258,7 @@ void serializesToolCallStartedAndFinished() throws Exception {
 }
 ```
 
-- [ ] **Step 2: 修改 StreamMessage**
+- [x] **Step 2: 修改 StreamMessage**
 
 增加字段：
 
@@ -1279,7 +1279,7 @@ public static StreamMessage done(String finishReason)
 
 保持原 `done()` 方法不变，调用 `done(null)`。
 
-- [ ] **Step 3: 修改 ChatWebSocketHandler**
+- [x] **Step 3: 修改 ChatWebSocketHandler**
 
 构造 event sink：
 
@@ -1299,11 +1299,11 @@ ToolCallEventSink eventSink = new ToolCallEventSink() {
 
 调用新的 streaming service 重载。
 
-- [ ] **Step 4: 修改 InterviewWebSocketHandler**
+- [x] **Step 4: 修改 InterviewWebSocketHandler**
 
 与 chat 相同，调用 `InterviewStreamingFacade` 带 event sink 的重载。事件应在 `start` 后、`delta` 前发送。
 
-- [ ] **Step 5: 运行任务 13 测试**
+- [x] **Step 5: 运行任务 13 测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -1317,7 +1317,7 @@ Expected: PASS。
 **Files:**
 - Modify only if previous tests reveal a compile or behavior issue.
 
-- [ ] **Step 1: 运行工具相关测试集合**
+- [x] **Step 1: 运行工具相关测试集合**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -1326,7 +1326,7 @@ $env:JAVA_HOME='C:\computerSoftware\jdk21'
 
 Expected: PASS。
 
-- [ ] **Step 2: 运行 chat/interview 接入测试集合**
+- [x] **Step 2: 运行 chat/interview 接入测试集合**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -1335,7 +1335,7 @@ $env:JAVA_HOME='C:\computerSoftware\jdk21'
 
 Expected: PASS。
 
-- [ ] **Step 3: 运行完整测试**
+- [x] **Step 3: 运行完整测试**
 
 ```powershell
 $env:JAVA_HOME='C:\computerSoftware\jdk21'
@@ -1344,7 +1344,7 @@ $env:JAVA_HOME='C:\computerSoftware\jdk21'
 
 Expected: PASS。
 
-- [ ] **Step 4: 人工检查安全闭环**
+- [x] **Step 4: 人工检查安全闭环**
 
 检查项：
 
@@ -1362,3 +1362,11 @@ Expected: PASS。
 - 数据库查询没有模型直写 SQL 的路径。
 - 计划没有管理后台和配置 CRUD，符合当前范围。
 - 执行计划保留现有 HTTP 与 WebSocket 接口，不要求一次性替换外部协议。
+
+## 实际执行结果
+
+- 工具底层回归通过：`164` 个测试，`BUILD SUCCESS`。
+- chat/interview/WebSocket 接入回归通过：`32` 个测试，`BUILD SUCCESS`。
+- 全量回归通过：`367` 个测试，`BUILD SUCCESS`。
+- 安全扫描确认：敏感词命中仅出现在脱敏器、禁止字段、敏感记忆过滤和测试断言中；数据库工具没有模型直传 SQL 的入口。
+- 最终代码审查发现的两个问题已修复：`generateStream` 不再为最终回答二次请求模型；malformed tool arguments 不再发送 tool call started/finished，也不会调用工具。

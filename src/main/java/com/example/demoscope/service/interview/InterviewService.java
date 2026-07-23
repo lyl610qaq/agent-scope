@@ -2,6 +2,8 @@ package com.example.demoscope.service.interview;
 
 import com.example.demoscope.common.llm.TokenUsageContext;
 import com.example.demoscope.common.llm.TokenUsageContextHolder;
+import com.example.demoscope.common.tool.ToolCallContext;
+import com.example.demoscope.common.tool.ToolCallContextHolder;
 import com.example.demoscope.domain.interview.InterviewAnswer;
 import com.example.demoscope.domain.interview.InterviewAnswerEvaluator;
 import com.example.demoscope.domain.interview.InterviewQuestion;
@@ -17,6 +19,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import org.springframework.dao.DuplicateKeyException;
@@ -431,12 +434,29 @@ public final class InterviewService {
     private <T> T withInterviewTokenUsageContext(
             InterviewSnapshot snapshot,
             Supplier<T> operation) {
+        ToolCallContext currentToolContext = ToolCallContextHolder.current();
+        ToolCallContext interviewToolContext = new ToolCallContext(
+                snapshot.session().userId(),
+                null,
+                "INTERVIEW",
+                snapshot.session().id().toString(),
+                currentToolContext.eventSink());
         return TokenUsageContextHolder.callWithContext(
                 new TokenUsageContext(
                         snapshot.session().userId(),
                         null,
                         "INTERVIEW",
                         snapshot.session().id().toString()),
-                operation);
+                () -> callWithToolContext(interviewToolContext, operation));
+    }
+
+    private <T> T callWithToolContext(
+            ToolCallContext context,
+            Supplier<T> operation) {
+        AtomicReference<T> result = new AtomicReference<>();
+        ToolCallContextHolder.runWithContext(
+                context,
+                () -> result.set(operation.get()));
+        return result.get();
     }
 }

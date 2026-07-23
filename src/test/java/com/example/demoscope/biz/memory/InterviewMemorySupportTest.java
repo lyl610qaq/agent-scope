@@ -13,6 +13,8 @@ import com.example.demoscope.domain.memory.LongTermMemoryCategory;
 import com.example.demoscope.domain.memory.LongTermMemoryRepository;
 import com.example.demoscope.domain.memory.MemoryTurn;
 import com.example.demoscope.domain.memory.ShortTermMemoryStore;
+import com.example.demoscope.common.request.RequestMetadataContextHolder;
+import com.example.demoscope.domain.request.RequestMetadata;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.time.Clock;
@@ -25,6 +27,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class InterviewMemorySupportTest {
+
+    private static final Instant REQUEST_AT =
+            Instant.parse("2026-07-21T02:00:00Z");
+    private static final Clock CLOCK =
+            Clock.fixed(REQUEST_AT, ZoneOffset.UTC);
 
     @Test
     void memoryProviderReadsShortAndLongTermMemoryForInterviewKey() {
@@ -49,10 +56,15 @@ class InterviewMemorySupportTest {
                 new InterviewMemoryContextProvider(
                         shortTerm,
                         longTerm,
-                        input -> new float[] {0.1f});
+                        input -> new float[] {0.1f},
+                        CLOCK,
+                        10);
 
-        assertEquals(List.of("previous note"), provider.shortTerm(snapshot)
-                .stream()
+        List<MemoryTurn> turns = RequestMetadataContextHolder.callWithContext(
+                new RequestMetadata("request-42", REQUEST_AT),
+                () -> provider.shortTerm(snapshot));
+
+        assertEquals(List.of("previous note"), turns.stream()
                 .map(MemoryTurn::assistantMessage)
                 .toList());
         assertEquals(List.of("stable memory"), provider.longTerm(snapshot)
@@ -61,6 +73,8 @@ class InterviewMemorySupportTest {
                 .toList());
         assertEquals("user-42", shortTerm.lastUserId);
         assertEquals("interview:" + snapshot.session().id(), shortTerm.lastConversationId);
+        assertEquals(REQUEST_AT, shortTerm.lastRequestAt);
+        assertEquals(10, shortTerm.lastMaxTurns);
         assertEquals("user-42", longTerm.lastUserId);
     }
 
@@ -73,15 +87,19 @@ class InterviewMemorySupportTest {
                 shortTerm,
                 longTerm,
                 new LongTermMemoryPolicy(),
-                Clock.fixed(Instant.parse("2026-06-16T10:00:00Z"), ZoneOffset.UTC));
+                CLOCK);
         InterviewSnapshot snapshot = snapshot();
 
-        writer.write(
-                snapshot,
-                new MemoryWriteDecision(
-                        List.of("candidate needs hashmap follow-up"),
-                        List.of("safe long memory", "Bearer secret-token"),
-                        "continuity"));
+        RequestMetadataContextHolder.runWithContext(
+                new RequestMetadata("request-42", REQUEST_AT),
+                () -> writer.write(
+                        snapshot,
+                        new MemoryWriteDecision(
+                                List.of("candidate needs hashmap follow-up"),
+                                List.of(
+                                        "safe long memory",
+                                        "Bearer secret-token"),
+                                "continuity")));
 
         assertEquals("user-42", shortTerm.lastUserId);
         assertEquals("interview:" + snapshot.session().id(), shortTerm.lastConversationId);
@@ -89,6 +107,8 @@ class InterviewMemorySupportTest {
                 .stream()
                 .map(MemoryTurn::assistantMessage)
                 .toList());
+        assertEquals("request-42", shortTerm.appended.get(0).requestId());
+        assertEquals(REQUEST_AT, shortTerm.appended.get(0).createdAt());
         assertEquals(List.of("safe long memory"), longTerm.saved
                 .stream()
                 .map(LongTermMemoryCandidate::text)
@@ -121,6 +141,8 @@ class InterviewMemorySupportTest {
         private final List<MemoryTurn> appended = new ArrayList<>();
         private String lastUserId;
         private String lastConversationId;
+        private Instant lastRequestAt;
+        private int lastMaxTurns;
 
         @Override
         public void append(String userId, String conversationId, MemoryTurn turn) {
@@ -130,7 +152,13 @@ class InterviewMemorySupportTest {
         }
 
         @Override
-        public List<MemoryTurn> recent(String userId, String conversationId) {
+        public List<MemoryTurn> recent(
+                String userId,
+                String conversationId,
+                Instant requestAt,
+                int maxTurns) {
+            lastRequestAt = requestAt;
+            lastMaxTurns = maxTurns;
             lastUserId = userId;
             lastConversationId = conversationId;
             return List.copyOf(turns);

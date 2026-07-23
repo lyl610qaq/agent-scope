@@ -20,7 +20,7 @@ public class BearerTokenExtractor {
 
     public String normalize(String rawToken) {
         if (!StringUtils.hasText(rawToken)) {
-            throw new UnauthenticatedUserException("missing authentication token");
+            throw new UnauthenticatedUserException("invalid authentication token");
         }
 
         String trimmed = rawToken.trim();
@@ -33,7 +33,7 @@ public class BearerTokenExtractor {
             trimmed = trimmed.substring(AuthConstants.BEARER_PREFIX.length()).trim();
         }
         if (!StringUtils.hasText(trimmed)) {
-            throw new UnauthenticatedUserException("missing authentication token");
+            throw new UnauthenticatedUserException("invalid authentication token");
         }
         return trimmed;
     }
