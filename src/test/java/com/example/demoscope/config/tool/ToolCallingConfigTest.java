@@ -2,6 +2,7 @@ package com.example.demoscope.config.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.atLeastOnce;
@@ -32,6 +33,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
@@ -176,6 +178,61 @@ class ToolCallingConfigTest {
     }
 
     @Test
+    void disabledToolsAdapterStreamsAndAggregatesDeltasWithoutTools() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(
+                        CoreInfrastructure.class,
+                        PlainModelInfrastructure.class,
+                        ToolCallingConfig.class)
+                .withPropertyValues("agentscope.tools.enabled=false")
+                .run(context -> {
+                    OpenAiChatCompletionClient client =
+                            context.getBean(OpenAiChatCompletionClient.class);
+                    List<String> deltas = new ArrayList<>();
+
+                    OpenAiChatCompletion completion = client.completeStream(
+                            List.of(
+                                    OpenAiChatMessage.system("system text"),
+                                    OpenAiChatMessage.user("user text")),
+                            List.of(),
+                            deltas::add);
+
+                    assertThat(deltas).containsExactly("plain:system text|user text");
+                    assertThat(completion.responseId())
+                            .isEqualTo("streaming-chat-text-model");
+                    assertThat(completion.content())
+                            .isEqualTo("plain:system text|user text");
+                    assertThat(completion.toolCalls()).isEmpty();
+                });
+    }
+
+    @Test
+    void disabledToolsAdapterRejectsStreamingToolDefinitions() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(
+                        CoreInfrastructure.class,
+                        PlainModelInfrastructure.class,
+                        ToolCallingConfig.class)
+                .withPropertyValues("agentscope.tools.enabled=false")
+                .run(context -> {
+                    OpenAiChatCompletionClient client =
+                            context.getBean(OpenAiChatCompletionClient.class);
+
+                    assertThatThrownBy(() -> client.completeStream(
+                            List.of(OpenAiChatMessage.user("user text")),
+                            List.of(new FunctionToolDefinition(
+                                    "query_database",
+                                    "test",
+                                    java.util.Map.of("type", "object"))),
+                            ignored -> { }))
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessage(
+                                    "StreamingChatTextModel fallback cannot handle "
+                                            + "tool definitions.");
+                });
+    }
+
+    @Test
     void enabledToolsFailFastWhenModelCannotUseOpenAiToolCalling() {
         new ApplicationContextRunner()
                 .withUserConfiguration(
@@ -299,10 +356,12 @@ class ToolCallingConfigTest {
         }
 
         @Override
-        public void completeStream(
+        public OpenAiChatCompletion completeStream(
                 List<OpenAiChatMessage> messages,
+                List<FunctionToolDefinition> tools,
                 Consumer<String> onDelta) {
             onDelta.accept("ok");
+            return new OpenAiChatCompletion("response-1", "ok", List.of());
         }
     }
 

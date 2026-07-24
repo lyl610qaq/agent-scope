@@ -25,6 +25,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -152,13 +153,17 @@ public class AgentScopeChatTextModel
     }
 
     @Override
-    public void completeStream(
+    public OpenAiChatCompletion completeStream(
             List<OpenAiChatMessage> messages,
+            List<FunctionToolDefinition> tools,
             Consumer<String> onDelta) {
         validateApiKey();
         Consumer<String> safeOnDelta = Objects.requireNonNull(onDelta, "onDelta");
-        String requestBody = requestBody(requireMessages(messages), List.of(), true);
-        executeRecorded(
+        List<FunctionToolDefinition> safeTools =
+                List.copyOf(Objects.requireNonNull(tools, "tools"));
+        String requestBody =
+                requestBody(requireMessages(messages), safeTools, true);
+        return executeRecorded(
                 true,
                 requestBody,
                 () -> sendStreamRequest(requestBody, safeOnDelta));
@@ -298,7 +303,7 @@ public class AgentScopeChatTextModel
         }
     }
 
-    private CallResult<Void> sendStreamRequest(
+    private CallResult<OpenAiChatCompletion> sendStreamRequest(
             String requestBody,
             Consumer<String> onDelta) {
         HttpRequest request = buildRequest(requestBody);
@@ -321,7 +326,20 @@ public class AgentScopeChatTextModel
         requireSuccessStatus(response.statusCode(), true);
         try {
             StreamResult result = consumeServerSentEvents(response, onDelta);
-            return new CallResult<>(null, result.responseId(), result.usage());
+            OpenAiChatCompletion completion;
+            try {
+                completion = result.completion();
+            }
+            catch (RuntimeException exception) {
+                throw new RecordedCallFailure(
+                        result.responseId(),
+                        result.usage(),
+                        exception);
+            }
+            return new CallResult<>(
+                    completion,
+                    result.responseId(),
+                    result.usage());
         }
         catch (IOException exception) {
             throw new IllegalStateException(
@@ -533,8 +551,9 @@ public class AgentScopeChatTextModel
         if (root == null || !root.isObject()) {
             throw invalidStreamResponse();
         }
-        if (root.hasNonNull("id") && streamResult.responseId() == null) {
-            streamResult.responseId(root.path("id").asText());
+        String responseId = validResponseIdOrNull(root);
+        if (responseId != null && streamResult.responseId() == null) {
+            streamResult.responseId(responseId);
         }
         JsonNode usage = root.get("usage");
         boolean hasUsage = usage != null && !usage.isNull();
@@ -567,16 +586,28 @@ public class AgentScopeChatTextModel
             throw invalidStreamResponse();
         }
         JsonNode content = delta.get("content");
-        if (content == null || content.isNull()) {
-            return;
-        }
-        if (!content.isTextual()) {
+        if (content != null && !content.isNull() && !content.isTextual()) {
             throw invalidStreamResponse();
         }
-        String value = content.asText();
-        if (!value.isEmpty()) {
+        String contentValue = content == null || content.isNull()
+                ? ""
+                : content.asText();
+
+        JsonNode toolCalls = delta.get("tool_calls");
+        if (toolCalls != null && !toolCalls.isNull() && !toolCalls.isArray()) {
+            throw invalidStreamResponse();
+        }
+        boolean hasToolCalls = toolCalls != null
+                && toolCalls.isArray()
+                && !toolCalls.isEmpty();
+        if (!contentValue.isEmpty() && hasToolCalls) {
+            throw mixedStreamResponse();
+        }
+
+        if (!contentValue.isEmpty()) {
+            streamResult.textDelta(contentValue);
             try {
-                onDelta.accept(value);
+                onDelta.accept(contentValue);
             }
             catch (RuntimeException exception) {
                 throw new IllegalStateException(
@@ -584,11 +615,24 @@ public class AgentScopeChatTextModel
                         new IllegalArgumentException("Streaming callback failed."));
             }
         }
+        if (hasToolCalls) {
+            streamResult.toolCallDelta(toolCalls);
+        }
     }
 
     private IllegalStateException invalidStreamResponse() {
         return new IllegalStateException(
                 "OpenAI compatible stream response is invalid.");
+    }
+
+    private IllegalStateException mixedStreamResponse() {
+        return new IllegalStateException(
+                "OpenAI compatible stream mixes content and tool calls.");
+    }
+
+    private static IllegalStateException invalidStreamToolCall() {
+        return new IllegalStateException(
+                "OpenAI compatible stream contains an invalid tool call.");
     }
 
     private TokenUsage usageFrom(JsonNode usage) {
@@ -858,8 +902,15 @@ public class AgentScopeChatTextModel
 
     private static final class StreamResult {
 
+        private static final String FALLBACK_RESPONSE_ID =
+                "openai-compatible-stream";
+
         private String responseId;
         private TokenUsage usage = TokenUsage.empty();
+        private StreamMode mode = StreamMode.UNDECIDED;
+        private final StringBuilder content = new StringBuilder();
+        private final TreeMap<Integer, StreamToolCall> toolCalls =
+                new TreeMap<>();
 
         String responseId() {
             return responseId;
@@ -875,6 +926,112 @@ public class AgentScopeChatTextModel
 
         void usage(TokenUsage usage) {
             this.usage = usage;
+        }
+
+        void textDelta(String value) {
+            if (mode == StreamMode.TOOL) {
+                throw new IllegalStateException(
+                        "OpenAI compatible stream mixes content and tool calls.");
+            }
+            mode = StreamMode.TEXT;
+            content.append(value);
+        }
+
+        void toolCallDelta(JsonNode fragments) {
+            if (mode == StreamMode.TEXT) {
+                throw new IllegalStateException(
+                        "OpenAI compatible stream mixes content and tool calls.");
+            }
+            mode = StreamMode.TOOL;
+            for (JsonNode fragment : fragments) {
+                appendToolCallFragment(fragment);
+            }
+        }
+
+        OpenAiChatCompletion completion() {
+            return new OpenAiChatCompletion(
+                    responseId == null ? FALLBACK_RESPONSE_ID : responseId,
+                    mode == StreamMode.TEXT ? content.toString() : null,
+                    mode == StreamMode.TOOL
+                            ? toolCalls.values().stream()
+                                    .map(StreamToolCall::toToolCall)
+                                    .toList()
+                            : List.of());
+        }
+
+        private void appendToolCallFragment(JsonNode fragment) {
+            if (!fragment.isObject()) {
+                throw invalidStreamToolCall();
+            }
+            JsonNode indexNode = fragment.get("index");
+            if (indexNode == null
+                    || !indexNode.isIntegralNumber()
+                    || !indexNode.canConvertToInt()
+                    || indexNode.asInt() < 0) {
+                throw invalidStreamToolCall();
+            }
+            StreamToolCall toolCall = toolCalls.computeIfAbsent(
+                    indexNode.asInt(),
+                    ignored -> new StreamToolCall());
+            toolCall.append(fragment);
+        }
+    }
+
+    private enum StreamMode {
+        UNDECIDED,
+        TEXT,
+        TOOL
+    }
+
+    private static final class StreamToolCall {
+
+        private final StringBuilder id = new StringBuilder();
+        private final StringBuilder type = new StringBuilder();
+        private final StringBuilder functionName = new StringBuilder();
+        private final StringBuilder arguments = new StringBuilder();
+
+        void append(JsonNode fragment) {
+            appendText(fragment, "id", id);
+            appendText(fragment, "type", type);
+            if (fragment.has("function")) {
+                JsonNode function = fragment.get("function");
+                if (function == null || !function.isObject()) {
+                    throw invalidStreamToolCall();
+                }
+                appendText(function, "name", functionName);
+                appendText(function, "arguments", arguments);
+            }
+        }
+
+        OpenAiToolCall toToolCall() {
+            if (id.isEmpty()
+                    || !"function".contentEquals(type)
+                    || functionName.isEmpty()) {
+                throw invalidStreamToolCall();
+            }
+            try {
+                return new OpenAiToolCall(
+                        id.toString(),
+                        functionName.toString(),
+                        arguments.toString());
+            }
+            catch (RuntimeException exception) {
+                throw invalidStreamToolCall();
+            }
+        }
+
+        private void appendText(
+                JsonNode source,
+                String field,
+                StringBuilder target) {
+            if (!source.has(field)) {
+                return;
+            }
+            JsonNode value = source.get(field);
+            if (value == null || !value.isTextual()) {
+                throw invalidStreamToolCall();
+            }
+            target.append(value.asText());
         }
     }
 }

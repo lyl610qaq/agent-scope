@@ -10,7 +10,14 @@ public interface OpenAiChatCompletionClient {
             List<OpenAiChatMessage> messages,
             List<FunctionToolDefinition> tools);
 
-    void completeStream(
+    OpenAiChatCompletion completeStream(
             List<OpenAiChatMessage> messages,
+            List<FunctionToolDefinition> tools,
             Consumer<String> onDelta);
+
+    default void completeStream(
+            List<OpenAiChatMessage> messages,
+            Consumer<String> onDelta) {
+        completeStream(messages, List.of(), onDelta);
+    }
 }

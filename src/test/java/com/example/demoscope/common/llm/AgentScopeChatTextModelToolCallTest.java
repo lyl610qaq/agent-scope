@@ -130,6 +130,150 @@ class AgentScopeChatTextModelToolCallTest {
     }
 
     @Test
+    void streamsTextWithToolsInOneRecordedRequest() throws Exception {
+        AtomicReference<String> body = new AtomicReference<>();
+        startServer(exchange -> {
+            body.set(readBody(exchange));
+            respond(exchange, 200, """
+                    data: {"id":"chatcmpl-text-stream-1","choices":[{"delta":{"content":"hello"}}]}
+
+                    data: {"id":"chatcmpl-text-stream-1","choices":[{"delta":{"content":" world"}}]}
+
+                    data: {"id":"chatcmpl-text-stream-1","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":8,"total_tokens":15}}
+
+                    data: [DONE]
+
+                    """);
+        });
+        CapturingTokenUsageRecorder recorder = new CapturingTokenUsageRecorder();
+        AgentScopeChatTextModel model = model("test-api-key", recorder);
+        List<String> deltas = new ArrayList<>();
+
+        OpenAiChatCompletion completion = model.completeStream(
+                List.of(OpenAiChatMessage.user("hello")),
+                List.of(definition("query_rag_knowledge")),
+                deltas::add);
+
+        JsonNode request = OBJECT_MAPPER.readTree(body.get());
+        assertThat(request.path("stream").asBoolean()).isTrue();
+        assertThat(request.path("stream_options").path("include_usage").asBoolean())
+                .isTrue();
+        assertThat(request.path("tool_choice").asText()).isEqualTo("auto");
+        assertThat(request.path("tools")).hasSize(1);
+        assertThat(deltas).containsExactly("hello", " world");
+        assertThat(completion.responseId()).isEqualTo("chatcmpl-text-stream-1");
+        assertThat(completion.content()).isEqualTo("hello world");
+        assertThat(completion.toolCalls()).isEmpty();
+        assertThat(recorder.records).singleElement().satisfies(record -> {
+            assertThat(record.responseId()).isEqualTo("chatcmpl-text-stream-1");
+            assertThat(record.promptTokens()).isEqualTo(7);
+            assertThat(record.completionTokens()).isEqualTo(8);
+            assertThat(record.totalTokens()).isEqualTo(15);
+            assertThat(record.streaming()).isTrue();
+            assertThat(record.status()).isEqualTo("SUCCESS");
+        });
+    }
+
+    @Test
+    void aggregatesStreamedToolCallFieldsByIndexWithoutTextDeltas() throws Exception {
+        startServer(exchange -> respond(exchange, 200, """
+                data: {"id":"chatcmpl-tool-stream-1","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-","type":"fun","function":{"name":"query_rag_","arguments":"{\\"query\\":"}}]}}]}
+
+                data: {"id":"chatcmpl-tool-stream-1","choices":[{"delta":{"tool_calls":[{"index":0,"id":"1","type":"ction","function":{"name":"knowledge","arguments":"\\"HashMap\\"}"}}]}}]}
+
+                data: {"id":"chatcmpl-tool-stream-1","choices":[],"usage":{"prompt_tokens":11,"completion_tokens":6,"total_tokens":17}}
+
+                data: [DONE]
+
+                """));
+        CapturingTokenUsageRecorder recorder = new CapturingTokenUsageRecorder();
+        AgentScopeChatTextModel model = model("test-api-key", recorder);
+        List<String> deltas = new ArrayList<>();
+
+        OpenAiChatCompletion completion = model.completeStream(
+                List.of(OpenAiChatMessage.user("find HashMap")),
+                List.of(definition("query_rag_knowledge")),
+                deltas::add);
+
+        assertThat(deltas).isEmpty();
+        assertThat(completion.responseId()).isEqualTo("chatcmpl-tool-stream-1");
+        assertThat(completion.content()).isNull();
+        assertThat(completion.toolCalls()).singleElement().satisfies(call -> {
+            assertThat(call.id()).isEqualTo("call-1");
+            assertThat(call.functionName()).isEqualTo("query_rag_knowledge");
+            assertThat(call.argumentsJson()).isEqualTo("{\"query\":\"HashMap\"}");
+        });
+        assertThat(recorder.records).singleElement().satisfies(record -> {
+            assertThat(record.responseId()).isEqualTo("chatcmpl-tool-stream-1");
+            assertThat(record.totalTokens()).isEqualTo(17);
+            assertThat(record.status()).isEqualTo("SUCCESS");
+        });
+    }
+
+    @Test
+    void rejectsStreamThatMixesTextAndToolCallsInOneCompletion() throws Exception {
+        startServer(exchange -> respond(exchange, 200, """
+                data: {"id":"chatcmpl-mixed-stream-1","choices":[{"delta":{"content":"visible text"}}]}
+
+                data: {"id":"chatcmpl-mixed-stream-1","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-response-secret","type":"function","function":{"name":"query_rag_knowledge","arguments":"{}"}}]}}]}
+
+                data: [DONE]
+
+                """));
+        CapturingTokenUsageRecorder recorder = new CapturingTokenUsageRecorder();
+        AgentScopeChatTextModel model = model("test-api-key", recorder);
+        List<String> deltas = new ArrayList<>();
+
+        assertThatThrownBy(() -> model.completeStream(
+                List.of(OpenAiChatMessage.user("hello")),
+                List.of(definition("query_rag_knowledge")),
+                deltas::add))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("OpenAI compatible stream mixes content and tool calls.")
+                .hasMessageNotContaining("response-secret");
+        assertThat(deltas).containsExactly("visible text");
+        assertThat(recorder.records).singleElement().satisfies(record -> {
+            assertThat(record.status()).isEqualTo("FAILED");
+            assertThat(record.errorMessage())
+                    .isEqualTo("OpenAI compatible stream mixes content and tool calls.")
+                    .doesNotContain("response-secret");
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"query_database\",\"arguments\":\"response-secret\"}}",
+            "{\"index\":0,\"id\":\"call-response-secret\",\"function\":{\"name\":\"query_database\",\"arguments\":\"{}\"}}",
+            "{\"index\":0,\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"arguments\":\"response-secret\"}}"
+    })
+    void rejectsStreamedToolCallMissingRequiredIdentityField(String toolCallFragment)
+            throws Exception {
+        startServer(exchange -> respond(
+                exchange,
+                200,
+                "data: {\"id\":\"chatcmpl-invalid-tool-stream\","
+                        + "\"choices\":[{\"delta\":{\"tool_calls\":["
+                        + toolCallFragment
+                        + "]}}]}\n\ndata: [DONE]\n\n"));
+        CapturingTokenUsageRecorder recorder = new CapturingTokenUsageRecorder();
+        AgentScopeChatTextModel model = model("test-api-key", recorder);
+
+        assertThatThrownBy(() -> model.completeStream(
+                List.of(OpenAiChatMessage.user("hello")),
+                List.of(definition("query_database")),
+                ignored -> { }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("OpenAI compatible stream contains an invalid tool call.")
+                .hasMessageNotContaining("response-secret");
+        assertThat(recorder.records).singleElement().satisfies(record -> {
+            assertThat(record.status()).isEqualTo("FAILED");
+            assertThat(record.errorMessage())
+                    .isEqualTo("OpenAI compatible stream contains an invalid tool call.")
+                    .doesNotContain("response-secret");
+        });
+    }
+
+    @Test
     void serializesAssistantToolCallsAndToolResultMessagesForSecondRound() throws Exception {
         AtomicReference<String> body = new AtomicReference<>();
         startServer(exchange -> {

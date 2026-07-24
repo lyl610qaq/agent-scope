@@ -250,11 +250,31 @@ public class ToolCallingConfig {
         }
 
         @Override
-        public void completeStream(
+        public OpenAiChatCompletion completeStream(
                 List<OpenAiChatMessage> messages,
+                List<FunctionToolDefinition> tools,
                 Consumer<String> onDelta) {
+            if (tools != null && !tools.isEmpty()) {
+                throw new IllegalStateException(
+                        "StreamingChatTextModel fallback cannot handle tool definitions.");
+            }
             FlattenedMessages flattened = flatten(messages);
-            model.generateStream(flattened.systemPrompt(), flattened.userPrompt(), onDelta);
+            StringBuilder content = new StringBuilder();
+            Consumer<String> safeOnDelta =
+                    java.util.Objects.requireNonNull(onDelta, "onDelta");
+            model.generateStream(
+                    flattened.systemPrompt(),
+                    flattened.userPrompt(),
+                    delta -> {
+                        String safeDelta =
+                                java.util.Objects.requireNonNull(delta, "delta");
+                        safeOnDelta.accept(safeDelta);
+                        content.append(safeDelta);
+                    });
+            return new OpenAiChatCompletion(
+                    "streaming-chat-text-model",
+                    content.toString(),
+                    List.of());
         }
 
         private FlattenedMessages flatten(List<OpenAiChatMessage> messages) {

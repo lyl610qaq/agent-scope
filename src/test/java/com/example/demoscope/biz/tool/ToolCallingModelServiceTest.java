@@ -625,11 +625,17 @@ class ToolCallingModelServiceTest {
         }
 
         @Override
-        public void completeStream(
+        public OpenAiChatCompletion completeStream(
                 List<OpenAiChatMessage> messages,
+                List<FunctionToolDefinition> tools,
                 Consumer<String> onDelta) {
             streamCalls.add(List.copyOf(messages));
             streamDeltas.forEach(onDelta);
+            String content = String.join("", streamDeltas);
+            return new OpenAiChatCompletion(
+                    "stream-response",
+                    content.isEmpty() ? null : content,
+                    List.of());
         }
     }
 
