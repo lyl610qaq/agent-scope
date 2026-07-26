@@ -29,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
@@ -149,19 +150,21 @@ class ToolCallingModelServiceTest {
     }
 
     @Test
-    void streamsFinalAnswerAfterNonStreamingToolLoop() {
+    void streamsFinalAnswerAfterNativeStreamingToolLoop() {
         FakeModel model = new FakeModel();
-        model.enqueueComplete(new OpenAiChatCompletion(
+        model.enqueueStream(new OpenAiChatCompletion(
                 "response-1",
                 null,
                 List.of(new OpenAiToolCall(
                         "call-1",
                         "query_rag_knowledge",
                         "{\"query\":\"HashMap\"}"))));
-        model.enqueueComplete(new OpenAiChatCompletion(
+        model.enqueueStream(new OpenAiChatCompletion(
                 "response-2",
-                "这段最终内容来自已完成的模型响应",
-                List.of()));
+                "这段最终内容来自原生流式响应",
+                List.of()),
+                "这段最终内容",
+                "来自原生流式响应");
         ToolCallingModelService service = service(
                 model,
                 new FakeRegistry(List.of(RecordingTool.success(
@@ -177,20 +180,21 @@ class ToolCallingModelServiceTest {
                 ToolCallContext.unknown(),
                 deltas::add);
 
-        assertThat(answer).isEqualTo("这段最终内容来自已完成的模型响应");
-        assertThat(deltas).containsExactly("这段最终内容来自已完成的模型响应");
-        assertThat(model.completeCalls).hasSize(2);
-        assertThat(model.streamCalls).isEmpty();
+        assertThat(answer).isEqualTo("这段最终内容来自原生流式响应");
+        assertThat(deltas).containsExactly("这段最终内容", "来自原生流式响应");
+        assertThat(model.completeCalls).isEmpty();
+        assertThat(model.streamCalls).hasSize(2);
     }
 
     @Test
-    void streamsFinalCompletionWithoutSecondModelCallWhenNoToolCallsRemain() {
+    void streamsImmediatelyWhenEvidenceIsNotRequired() {
         FakeModel model = new FakeModel();
-        model.enqueueComplete(new OpenAiChatCompletion(
+        model.enqueueStream(new OpenAiChatCompletion(
                 "response-1",
-                "最终回答来自已经完成的模型响应。",
-                List.of()));
-        model.streamDeltas.add("不应二次生成");
+                "无需证据的流式回答。",
+                List.of()),
+                "无需证据的",
+                "流式回答。");
         ToolCallingModelService service = service(
                 model,
                 new FakeRegistry(List.of()),
@@ -204,10 +208,101 @@ class ToolCallingModelServiceTest {
                 ToolCallContext.unknown(),
                 deltas::add);
 
-        assertThat(answer).isEqualTo("最终回答来自已经完成的模型响应。");
-        assertThat(deltas).containsExactly("最终回答来自已经完成的模型响应。");
-        assertThat(model.completeCalls).hasSize(1);
-        assertThat(model.streamCalls).isEmpty();
+        assertThat(answer).isEqualTo("无需证据的流式回答。");
+        assertThat(deltas).containsExactly("无需证据的", "流式回答。");
+        assertThat(model.completeCalls).isEmpty();
+        assertThat(model.streamCalls).hasSize(1);
+    }
+
+    @Test
+    void withholdsDraftUntilMatchingComponentEvidenceSucceeds() {
+        FakeModel model = new FakeModel();
+        model.enqueueStream(new OpenAiChatCompletion(
+                        "response-1",
+                        "这是一段没有证据的猜测。",
+                        List.of()),
+                "这是一段",
+                "没有证据的猜测。");
+        model.enqueueStream(new OpenAiChatCompletion(
+                "response-2",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "search_component_evidence",
+                        "{\"question\":\"Spring Boot 自动配置\",\"component\":\"spring-boot\"}"))));
+        model.enqueueStream(new OpenAiChatCompletion(
+                        "response-3",
+                        "这是有一手证据的回答。",
+                        List.of()),
+                "这是有一手证据",
+                "的回答。");
+        RecordingTool evidenceTool = RecordingTool.success(
+                "search_component_evidence",
+                ToolCallResult.success(
+                        "search_component_evidence",
+                        Map.of("componentCode", "spring-boot"),
+                        2));
+        EvidenceRequirementPolicy policy = ignored ->
+                java.util.Optional.of(new EvidenceRequirement(List.of("spring-boot")));
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(evidenceTool)),
+                new RecordingRecorder(),
+                policy,
+                4);
+        List<String> deltas = new ArrayList<>();
+
+        String answer = service.generateStream(
+                "system",
+                "Spring Boot 自动配置为什么生效？",
+                ToolCallContext.unknown(),
+                deltas::add);
+
+        assertThat(answer).isEqualTo("这是有一手证据的回答。");
+        assertThat(deltas).containsExactly("这是有一手证据", "的回答。");
+        assertThat(deltas).noneMatch(delta -> delta.contains("猜测"));
+        assertThat(model.completeCalls).isEmpty();
+        assertThat(model.streamCalls).hasSize(3);
+        assertThat(model.streamCalls.get(1))
+                .extracting(OpenAiChatMessage::role)
+                .containsExactly("system", "user", "assistant", "user");
+        assertThat(model.streamCalls.get(1).get(3).content())
+                .contains("search_component_evidence")
+                .contains("一手证据");
+        assertThat(model.streamCalls.get(2))
+                .extracting(OpenAiChatMessage::role)
+                .containsExactly("system", "user", "assistant", "user", "assistant", "tool");
+    }
+
+    @Test
+    void emitsClarificationInsteadOfBufferedDraftWhenEvidenceRoundsAreExhausted() {
+        FakeModel model = new FakeModel();
+        model.enqueueStream(new OpenAiChatCompletion(
+                        "response-1",
+                        "没有证据的猜测。",
+                        List.of()),
+                "没有证据的猜测。");
+        EvidenceRequirementPolicy policy = ignored ->
+                java.util.Optional.of(new EvidenceRequirement(Set.of("spring-boot")));
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of()),
+                new RecordingRecorder(),
+                policy,
+                1);
+        List<String> deltas = new ArrayList<>();
+
+        String answer = service.generateStream(
+                "system",
+                "Spring Boot 自动配置为什么生效？",
+                ToolCallContext.unknown(),
+                deltas::add);
+
+        assertThat(answer).isEqualTo(LIMIT_MESSAGE);
+        assertThat(deltas).containsExactly(LIMIT_MESSAGE);
+        assertThat(deltas).noneMatch(delta -> delta.contains("猜测"));
+        assertThat(model.completeCalls).isEmpty();
+        assertThat(model.streamCalls).hasSize(1);
     }
 
     @Test
@@ -566,11 +661,26 @@ class ToolCallingModelServiceTest {
             FunctionToolRegistry registry,
             ToolCallRecorder recorder,
             int maxRounds) {
+        return service(
+                model,
+                registry,
+                recorder,
+                EvidenceRequirementPolicy.none(),
+                maxRounds);
+    }
+
+    private static ToolCallingModelService service(
+            FakeModel model,
+            FunctionToolRegistry registry,
+            ToolCallRecorder recorder,
+            EvidenceRequirementPolicy evidenceRequirementPolicy,
+            int maxRounds) {
         return new ToolCallingModelService(
                 model,
                 registry,
                 recorder,
                 new ToolCallingPromptPolicy(),
+                evidenceRequirementPolicy,
                 OBJECT_MAPPER,
                 CLOCK,
                 maxRounds);
@@ -608,12 +718,16 @@ class ToolCallingModelServiceTest {
     private static final class FakeModel implements OpenAiChatCompletionClient {
 
         private final Queue<OpenAiChatCompletion> completions = new ArrayDeque<>();
+        private final Queue<StreamResponse> streamResponses = new ArrayDeque<>();
         private final List<List<OpenAiChatMessage>> completeCalls = new ArrayList<>();
         private final List<List<OpenAiChatMessage>> streamCalls = new ArrayList<>();
-        private final List<String> streamDeltas = new ArrayList<>();
 
         void enqueueComplete(OpenAiChatCompletion completion) {
             completions.add(completion);
+        }
+
+        void enqueueStream(OpenAiChatCompletion completion, String... deltas) {
+            streamResponses.add(new StreamResponse(completion, List.of(deltas)));
         }
 
         @Override
@@ -630,13 +744,15 @@ class ToolCallingModelServiceTest {
                 List<FunctionToolDefinition> tools,
                 Consumer<String> onDelta) {
             streamCalls.add(List.copyOf(messages));
-            streamDeltas.forEach(onDelta);
-            String content = String.join("", streamDeltas);
-            return new OpenAiChatCompletion(
-                    "stream-response",
-                    content.isEmpty() ? null : content,
-                    List.of());
+            StreamResponse response = streamResponses.remove();
+            response.deltas().forEach(onDelta);
+            return response.completion();
         }
+    }
+
+    private record StreamResponse(
+            OpenAiChatCompletion completion,
+            List<String> deltas) {
     }
 
     private static final class FakeRegistry implements FunctionToolRegistry {

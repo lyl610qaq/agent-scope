@@ -22,6 +22,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -37,10 +38,15 @@ public final class ToolCallingModelService {
 
     private static final String INVALID_ARGUMENTS_MESSAGE = "工具参数 JSON 无法解析。";
 
+    private static final String EVIDENCE_REQUIRED_REMINDER =
+            "当前问题需要一手证据。请先调用 search_component_evidence "
+                    + "获取对应组件的官方文档和 Stack Overflow 证据，再回答用户。";
+
     private final OpenAiChatCompletionClient model;
     private final FunctionToolRegistry registry;
     private final ToolCallRecorder recorder;
     private final ToolCallingPromptPolicy promptPolicy;
+    private final EvidenceRequirementPolicy evidenceRequirementPolicy;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final int maxRounds;
@@ -54,10 +60,32 @@ public final class ToolCallingModelService {
             ObjectMapper objectMapper,
             Clock clock,
             int maxRounds) {
+        this(
+                model,
+                registry,
+                recorder,
+                promptPolicy,
+                EvidenceRequirementPolicy.none(),
+                objectMapper,
+                clock,
+                maxRounds);
+    }
+
+    public ToolCallingModelService(
+            OpenAiChatCompletionClient model,
+            FunctionToolRegistry registry,
+            ToolCallRecorder recorder,
+            ToolCallingPromptPolicy promptPolicy,
+            EvidenceRequirementPolicy evidenceRequirementPolicy,
+            ObjectMapper objectMapper,
+            Clock clock,
+            int maxRounds) {
         this.model = Objects.requireNonNull(model, "model");
         this.registry = Objects.requireNonNull(registry, "registry");
         this.recorder = Objects.requireNonNull(recorder, "recorder");
         this.promptPolicy = Objects.requireNonNull(promptPolicy, "promptPolicy");
+        this.evidenceRequirementPolicy =
+                Objects.requireNonNull(evidenceRequirementPolicy, "evidenceRequirementPolicy");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
         this.clock = Objects.requireNonNull(clock, "clock");
         if (maxRounds <= 0) {
@@ -73,13 +101,23 @@ public final class ToolCallingModelService {
             ToolCallContext context) {
         List<OpenAiChatMessage> messages = initialMessages(systemPrompt, userPrompt);
         ToolCallContext safeContext = safeContext(context);
+        Optional<EvidenceRequirement> requirement =
+                evidenceRequirementPolicy.requirementFor(userPrompt);
+        boolean evidenceSatisfied = requirement.isEmpty();
 
         for (int round = 0; round < maxRounds; round++) {
             OpenAiChatCompletion completion = model.complete(messages, registry.definitions());
             if (completion.toolCalls().isEmpty()) {
-                return completion.content() == null ? "" : completion.content();
+                if (evidenceSatisfied) {
+                    return contentOf(completion);
+                }
+                appendEvidenceReminder(messages, completion);
+                continue;
             }
-            appendToolResults(messages, completion, safeContext);
+            List<ToolCallResult> results =
+                    appendToolResults(messages, completion, safeContext);
+            evidenceSatisfied = evidenceSatisfied
+                    || satisfies(requirement, results);
         }
 
         return MAX_ROUNDS_CLARIFICATION;
@@ -93,13 +131,28 @@ public final class ToolCallingModelService {
         Objects.requireNonNull(onDelta, "onDelta");
         List<OpenAiChatMessage> messages = initialMessages(systemPrompt, userPrompt);
         ToolCallContext safeContext = safeContext(context);
+        Optional<EvidenceRequirement> requirement =
+                evidenceRequirementPolicy.requirementFor(userPrompt);
+        boolean evidenceSatisfied = requirement.isEmpty();
 
         for (int round = 0; round < maxRounds; round++) {
-            OpenAiChatCompletion completion = model.complete(messages, registry.definitions());
+            List<String> bufferedDeltas = new ArrayList<>();
+            Consumer<String> roundConsumer = evidenceSatisfied
+                    ? onDelta
+                    : bufferedDeltas::add;
+            OpenAiChatCompletion completion =
+                    model.completeStream(messages, registry.definitions(), roundConsumer);
             if (completion.toolCalls().isEmpty()) {
-                return emitCompletionContent(completion, onDelta);
+                if (evidenceSatisfied) {
+                    return contentOf(completion);
+                }
+                appendEvidenceReminder(messages, completion);
+                continue;
             }
-            appendToolResults(messages, completion, safeContext);
+            List<ToolCallResult> results =
+                    appendToolResults(messages, completion, safeContext);
+            evidenceSatisfied = evidenceSatisfied
+                    || satisfies(requirement, results);
         }
 
         onDelta.accept(MAX_ROUNDS_CLARIFICATION);
@@ -115,18 +168,35 @@ public final class ToolCallingModelService {
         return messages;
     }
 
-    private void appendToolResults(
+    private List<ToolCallResult> appendToolResults(
             List<OpenAiChatMessage> messages,
             OpenAiChatCompletion completion,
             ToolCallContext context) {
         messages.add(OpenAiChatMessage.assistant(completion.content(), completion.toolCalls()));
+        List<ToolCallResult> results = new ArrayList<>();
         for (OpenAiToolCall call : completion.toolCalls()) {
             ToolCallResult result = executeToolCall(call, context);
+            results.add(result);
             messages.add(OpenAiChatMessage.tool(
                     call.id(),
                     call.functionName(),
                     sanitizedResultJson(result)));
         }
+        return List.copyOf(results);
+    }
+
+    private void appendEvidenceReminder(
+            List<OpenAiChatMessage> messages,
+            OpenAiChatCompletion completion) {
+        messages.add(OpenAiChatMessage.assistant(completion.content(), List.of()));
+        messages.add(OpenAiChatMessage.user(EVIDENCE_REQUIRED_REMINDER));
+    }
+
+    private boolean satisfies(
+            Optional<EvidenceRequirement> requirement,
+            List<ToolCallResult> results) {
+        return requirement.isEmpty()
+                || results.stream().anyMatch(requirement.orElseThrow()::isSatisfiedBy);
     }
 
     private ToolCallResult executeToolCall(
@@ -275,14 +345,8 @@ public final class ToolCallingModelService {
         }
     }
 
-    private String emitCompletionContent(
-            OpenAiChatCompletion completion,
-            Consumer<String> onDelta) {
-        String answer = completion.content() == null ? "" : completion.content();
-        if (!answer.isEmpty()) {
-            onDelta.accept(answer);
-        }
-        return answer;
+    private String contentOf(OpenAiChatCompletion completion) {
+        return completion.content() == null ? "" : completion.content();
     }
 
     private void recordToolCallSafely(
