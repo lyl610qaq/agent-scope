@@ -1,6 +1,7 @@
 package com.example.demoscope.controller.interview;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -12,6 +13,7 @@ import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
 import com.example.demoscope.biz.auth.BearerTokenExtractor;
 import com.example.demoscope.biz.auth.RuoyiCurrentUserProvider;
 import com.example.demoscope.common.tool.ToolCallEventSink;
+import com.example.demoscope.common.tool.ToolCallStatus;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.domain.interview.InterviewQuestion;
 import com.example.demoscope.domain.interview.InterviewSession;
@@ -79,6 +81,64 @@ class InterviewWebSocketHandlerTest {
                 eq(InterviewSession.Direction.JAVA_BACKEND),
                 eq(InterviewSession.Difficulty.MIDDLE),
                 any(ToolCallEventSink.class));
+    }
+
+    @Test
+    void keepsToolEventsAndRenderedTextOutsideTheModelJsonBoundary() throws Exception {
+        InterviewStreamingFacade facade = mock(InterviewStreamingFacade.class);
+        doAnswer(invocation -> {
+            ToolCallEventSink eventSink =
+                    invocation.getArgument(3, ToolCallEventSink.class);
+            eventSink.started(
+                    "search_component_evidence",
+                    "正在调用 search_component_evidence");
+            eventSink.finished(
+                    "search_component_evidence",
+                    ToolCallStatus.SUCCESS,
+                    2);
+            return new StreamedInterviewResult(
+                    "下一题：Spring Boot",
+                    activeSnapshot());
+        }).when(facade).create(
+                eq("user-42"),
+                any(),
+                any(),
+                any(ToolCallEventSink.class));
+        InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
+                facade,
+                ruoyiProvider(token -> "user-42"),
+                new InterviewResponseMapper(),
+                objectMapper,
+                clock);
+        List<String> sentPayloads = new ArrayList<>();
+
+        handler.handleTextMessage(sessionSendingTo(sentPayloads), new TextMessage("""
+                {
+                  "token": "Bearer valid-token",
+                  "action": "create",
+                  "direction": "JAVA_BACKEND",
+                  "difficulty": "MIDDLE"
+                }
+                """));
+
+        assertEquals(
+                List.of(
+                        "start",
+                        "tool_call_started",
+                        "tool_call_finished",
+                        "delta",
+                        "snapshot",
+                        "done"),
+                types(sentPayloads));
+        for (String payload : sentPayloads) {
+            JsonNode message = objectMapper.readTree(payload);
+            if ("delta".equals(message.path("type").asText())) {
+                String content = message.path("content").asText();
+                assertFalse(content.contains("decision"));
+                assertFalse(content.contains("followUpQuestion"));
+                assertFalse(content.contains("```"));
+            }
+        }
     }
 
     @Test
@@ -260,5 +320,18 @@ class InterviewWebSocketHandlerTest {
             return null;
         }).when(session).sendMessage(any(TextMessage.class));
         return session;
+    }
+
+    private List<String> types(List<String> sentPayloads) {
+        return sentPayloads.stream()
+                .map(payload -> {
+                    try {
+                        return objectMapper.readTree(payload).path("type").asText();
+                    }
+                    catch (Exception exception) {
+                        throw new AssertionError(exception);
+                    }
+                })
+                .toList();
     }
 }

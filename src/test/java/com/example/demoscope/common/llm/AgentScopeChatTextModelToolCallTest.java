@@ -211,6 +211,39 @@ class AgentScopeChatTextModelToolCallTest {
     }
 
     @Test
+    void ordersInterleavedStreamedToolCallsByIndex() throws Exception {
+        startServer(exchange -> respond(exchange, 200, """
+                data: {"id":"chatcmpl-tool-stream-2","choices":[{"delta":{"tool_calls":[{"index":1,"id":"call-2","type":"function","function":{"name":"query_database","arguments":"{\\"query\\":"}},{"index":0,"id":"call-1","type":"function","function":{"name":"query_rag_knowledge","arguments":"{\\"query\\":"}}]}}]}
+
+                data: {"id":"chatcmpl-tool-stream-2","choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"HashMap\\"}"}},{"index":1,"function":{"arguments":"\\"sessions\\"}"}}]}}]}
+
+                data: [DONE]
+
+                """));
+        AgentScopeChatTextModel model =
+                model("test-api-key", new CapturingTokenUsageRecorder());
+        List<String> deltas = new ArrayList<>();
+
+        OpenAiChatCompletion completion = model.completeStream(
+                List.of(OpenAiChatMessage.user("find data")),
+                List.of(
+                        definition("query_rag_knowledge"),
+                        definition("query_database")),
+                deltas::add);
+
+        assertThat(deltas).isEmpty();
+        assertThat(completion.toolCalls()).containsExactly(
+                new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"),
+                new OpenAiToolCall(
+                        "call-2",
+                        "query_database",
+                        "{\"query\":\"sessions\"}"));
+    }
+
+    @Test
     void rejectsStreamThatMixesTextAndToolCallsInOneCompletion() throws Exception {
         startServer(exchange -> respond(exchange, 200, """
                 data: {"id":"chatcmpl-mixed-stream-1","choices":[{"delta":{"content":"visible text"}}]}
@@ -238,6 +271,31 @@ class AgentScopeChatTextModelToolCallTest {
                     .isEqualTo("OpenAI compatible stream mixes content and tool calls.")
                     .doesNotContain("response-secret");
         });
+    }
+
+    @Test
+    void rejectsStreamThatAddsTextAfterToolCallFragments() throws Exception {
+        startServer(exchange -> respond(exchange, 200, """
+                data: {"id":"chatcmpl-mixed-stream-2","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"query_rag_knowledge","arguments":"{}"}}]}}]}
+
+                data: {"id":"chatcmpl-mixed-stream-2","choices":[{"delta":{"content":"unverified text"}}]}
+
+                data: [DONE]
+
+                """));
+        CapturingTokenUsageRecorder recorder = new CapturingTokenUsageRecorder();
+        AgentScopeChatTextModel model = model("test-api-key", recorder);
+        List<String> deltas = new ArrayList<>();
+
+        assertThatThrownBy(() -> model.completeStream(
+                List.of(OpenAiChatMessage.user("hello")),
+                List.of(definition("query_rag_knowledge")),
+                deltas::add))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("OpenAI compatible stream mixes content and tool calls.");
+        assertThat(deltas).isEmpty();
+        assertThat(recorder.records).singleElement().satisfies(record ->
+                assertThat(record.status()).isEqualTo("FAILED"));
     }
 
     @ParameterizedTest

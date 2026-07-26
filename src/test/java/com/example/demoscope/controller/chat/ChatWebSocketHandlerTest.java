@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import com.example.demoscope.common.tool.ToolCallStatus;
 import com.example.demoscope.common.tool.ToolCallEventSink;
 import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
 import com.example.demoscope.biz.auth.BearerTokenExtractor;
@@ -79,6 +80,62 @@ class ChatWebSocketHandlerTest {
                 any(),
                 any(ToolCallEventSink.class));
         assertEquals(clock.instant(), metadata.get().requestAt());
+    }
+
+    @Test
+    void sendsToolEventsBeforeEachNativeChatDelta() throws Exception {
+        StreamingAgentChatService chatService = mock(StreamingAgentChatService.class);
+        doAnswer(invocation -> {
+            ToolCallEventSink eventSink =
+                    invocation.getArgument(4, ToolCallEventSink.class);
+            eventSink.started(
+                    "search_component_evidence",
+                    "正在调用 search_component_evidence");
+            eventSink.finished(
+                    "search_component_evidence",
+                    ToolCallStatus.SUCCESS,
+                    2);
+            @SuppressWarnings("unchecked")
+            Consumer<String> onDelta = invocation.getArgument(3, Consumer.class);
+            onDelta.accept("Spring ");
+            onDelta.accept("Boot");
+            return "Spring Boot";
+        }).when(chatService).chat(
+                eq("user-42"),
+                eq("conversation-a"),
+                eq("question"),
+                any(),
+                any(ToolCallEventSink.class));
+        ChatWebSocketHandler handler = new ChatWebSocketHandler(
+                chatService,
+                ruoyiProvider(token -> "user-42"),
+                objectMapper,
+                clock);
+        List<String> sentPayloads = new ArrayList<>();
+
+        handler.handleTextMessage(sessionSendingTo(sentPayloads), new TextMessage("""
+                {
+                  "token": "Bearer valid-token",
+                  "conversationId": "conversation-a",
+                  "message": "question"
+                }
+                """));
+
+        assertEquals(
+                List.of(
+                        "start",
+                        "tool_call_started",
+                        "tool_call_finished",
+                        "delta",
+                        "delta",
+                        "done"),
+                types(sentPayloads));
+        assertEquals(
+                "Spring ",
+                objectMapper.readTree(sentPayloads.get(3)).path("content").asText());
+        assertEquals(
+                "Boot",
+                objectMapper.readTree(sentPayloads.get(4)).path("content").asText());
     }
 
     @Test
@@ -173,5 +230,18 @@ class ChatWebSocketHandlerTest {
             return null;
         }).when(session).sendMessage(any(TextMessage.class));
         return session;
+    }
+
+    private List<String> types(List<String> sentPayloads) {
+        return sentPayloads.stream()
+                .map(payload -> {
+                    try {
+                        return objectMapper.readTree(payload).path("type").asText();
+                    }
+                    catch (Exception exception) {
+                        throw new AssertionError(exception);
+                    }
+                })
+                .toList();
     }
 }
