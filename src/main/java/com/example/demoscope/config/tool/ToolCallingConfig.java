@@ -8,7 +8,9 @@ import com.example.demoscope.biz.evidence.ComponentKnowledgeConfigRepository;
 import com.example.demoscope.biz.evidence.EvidenceSearchRecorder;
 import com.example.demoscope.biz.evidence.NoopEvidenceSearchRecorder;
 import com.example.demoscope.biz.rag.RagKnowledgeTool;
+import com.example.demoscope.biz.tool.ConfiguredEvidenceRequirementPolicy;
 import com.example.demoscope.biz.tool.DefaultFunctionToolRegistry;
+import com.example.demoscope.biz.tool.EvidenceRequirementPolicy;
 import com.example.demoscope.biz.tool.FunctionToolRegistry;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
 import com.example.demoscope.biz.tool.ToolCallingPromptPolicy;
@@ -27,7 +29,9 @@ import com.example.demoscope.common.tavily.DefaultTavilySearchClient;
 import com.example.demoscope.common.tavily.TavilySearchClient;
 import com.example.demoscope.common.tool.NoopToolCallRecorder;
 import com.example.demoscope.common.tool.ToolCallRecorder;
+import com.example.demoscope.common.tool.FunctionTool;
 import com.example.demoscope.common.tool.FunctionToolDefinition;
+import com.example.demoscope.constant.tool.DefaultComponentKnowledgeConfigs;
 import com.example.demoscope.domain.rag.KnowledgeRetriever;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
@@ -35,6 +39,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -103,28 +108,31 @@ public class ToolCallingConfig {
             ObjectMapper objectMapper) {
         return jdbc.<ComponentKnowledgeConfigRepository>map(value ->
                         new JdbcComponentKnowledgeConfigRepository(value, objectMapper))
-                .orElseGet(() -> List::of);
+                .orElseGet(() -> DefaultComponentKnowledgeConfigs::values);
     }
 
     @Bean
     @ConditionalOnMissingBean(DatabaseQueryConfigRepository.class)
+    @ConditionalOnBean(JdbcOperations.class)
     DatabaseQueryConfigRepository databaseQueryConfigRepository(
-            Optional<JdbcOperations> jdbc,
+            JdbcOperations jdbc,
             ObjectMapper objectMapper) {
-        return jdbc.<DatabaseQueryConfigRepository>map(value ->
-                        new JdbcDatabaseQueryConfigRepository(value, objectMapper))
-                .orElseGet(() -> queryCode -> Optional.empty());
+        return new JdbcDatabaseQueryConfigRepository(jdbc, objectMapper);
     }
 
     @Bean
     @ConditionalOnMissingBean(DatabaseQueryExecutor.class)
-    DatabaseQueryExecutor databaseQueryExecutor(Optional<JdbcOperations> jdbc) {
-        return jdbc.<DatabaseQueryExecutor>map(JdbcDatabaseQueryExecutor::new)
-                .orElseGet(() -> (config, fields, filters, limit) -> List.of());
+    @ConditionalOnBean(JdbcOperations.class)
+    DatabaseQueryExecutor databaseQueryExecutor(JdbcOperations jdbc) {
+        return new JdbcDatabaseQueryExecutor(jdbc);
     }
 
     @Bean
     @ConditionalOnMissingBean(TavilySearchClient.class)
+    @ConditionalOnProperty(
+            name = "agentscope.tools.enabled",
+            havingValue = "true",
+            matchIfMissing = true)
     TavilySearchClient tavilySearchClient(
             @Value("${agentscope.tavily.api-key:}") String apiKey,
             @Value("${agentscope.tavily.base-url:https://api.tavily.com}") String baseUrl,
@@ -152,6 +160,7 @@ public class ToolCallingConfig {
     @Bean
     @ConditionalOnMissingBean(RagKnowledgeTool.class)
     @ConditionalOnProperty(name = "agentscope.tools.enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnProperty(name = "agentscope.pgvector.enabled", havingValue = "true")
     RagKnowledgeTool ragKnowledgeTool(
             EmbeddingClient embeddingClient,
             KnowledgeRetriever knowledgeRetriever,
@@ -166,6 +175,7 @@ public class ToolCallingConfig {
 
     @Bean
     @ConditionalOnMissingBean(DatabaseQueryTool.class)
+    @ConditionalOnBean(JdbcOperations.class)
     @ConditionalOnProperty(name = "agentscope.tools.enabled", havingValue = "true", matchIfMissing = true)
     DatabaseQueryTool databaseQueryTool(
             DatabaseQueryConfigRepository repository,
@@ -183,13 +193,17 @@ public class ToolCallingConfig {
     @ConditionalOnMissingBean(FunctionToolRegistry.class)
     @ConditionalOnProperty(name = "agentscope.tools.enabled", havingValue = "true", matchIfMissing = true)
     FunctionToolRegistry enabledFunctionToolRegistry(
-            ComponentEvidenceTool componentEvidenceTool,
-            RagKnowledgeTool ragKnowledgeTool,
-            DatabaseQueryTool databaseQueryTool) {
-        return new DefaultFunctionToolRegistry(List.of(
-                componentEvidenceTool,
-                ragKnowledgeTool,
-                databaseQueryTool));
+            Optional<ComponentEvidenceTool> componentEvidenceTool,
+            Optional<RagKnowledgeTool> ragKnowledgeTool,
+            Optional<DatabaseQueryTool> databaseQueryTool) {
+        List<FunctionTool> tools = Stream.of(
+                        componentEvidenceTool,
+                        ragKnowledgeTool,
+                        databaseQueryTool)
+                .flatMap(Optional::stream)
+                .map(FunctionTool.class::cast)
+                .toList();
+        return new DefaultFunctionToolRegistry(tools);
     }
 
     @Bean
@@ -206,12 +220,31 @@ public class ToolCallingConfig {
     }
 
     @Bean
+    @ConditionalOnMissingBean(EvidenceRequirementPolicy.class)
+    @ConditionalOnProperty(
+            name = "agentscope.tools.enabled",
+            havingValue = "true",
+            matchIfMissing = true)
+    EvidenceRequirementPolicy configuredEvidenceRequirementPolicy(
+            ComponentKnowledgeConfigRepository repository) {
+        return new ConfiguredEvidenceRequirementPolicy(repository);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(EvidenceRequirementPolicy.class)
+    @ConditionalOnProperty(name = "agentscope.tools.enabled", havingValue = "false")
+    EvidenceRequirementPolicy disabledEvidenceRequirementPolicy() {
+        return EvidenceRequirementPolicy.none();
+    }
+
+    @Bean
     @ConditionalOnMissingBean(ToolCallingModelService.class)
     ToolCallingModelService toolCallingModelService(
             OpenAiChatCompletionClient model,
             FunctionToolRegistry registry,
             ToolCallRecorder recorder,
             ToolCallingPromptPolicy promptPolicy,
+            EvidenceRequirementPolicy evidenceRequirementPolicy,
             ObjectMapper objectMapper,
             Clock clock,
             @Value("${agentscope.tools.max-rounds:4}") int maxRounds) {
@@ -220,6 +253,7 @@ public class ToolCallingConfig {
                 registry,
                 recorder,
                 promptPolicy,
+                evidenceRequirementPolicy,
                 objectMapper,
                 clock,
                 maxRounds);

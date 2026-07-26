@@ -8,6 +8,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import com.example.demoscope.biz.evidence.ComponentKnowledgeConfig;
+import com.example.demoscope.constant.tool.DefaultComponentKnowledgeConfigs;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.HashSet;
@@ -117,6 +119,29 @@ class JdbcToolSchemaInitializerTest {
 
     @Test
     void initializesStableComponentConfigsWithCompleteSpringWebSocketSeed() throws Exception {
+        assertEquals(
+                Set.of(
+                        "spring-boot",
+                        "spring-framework",
+                        "spring-websocket",
+                        "spring-security",
+                        "mybatis",
+                        "mybatis-plus",
+                        "ruoyi",
+                        "sa-token",
+                        "redisson",
+                        "redis",
+                        "postgresql",
+                        "pgvector",
+                        "nacos",
+                        "kafka",
+                        "rabbitmq",
+                        "openai-api",
+                        "langchain4j"),
+                DefaultComponentKnowledgeConfigs.values().stream()
+                        .map(ComponentKnowledgeConfig::componentCode)
+                        .collect(java.util.stream.Collectors.toSet()));
+
         JdbcOperations jdbc = mock(JdbcOperations.class);
         ObjectMapper objectMapper = new ObjectMapper();
         JdbcToolSchemaInitializer initializer =

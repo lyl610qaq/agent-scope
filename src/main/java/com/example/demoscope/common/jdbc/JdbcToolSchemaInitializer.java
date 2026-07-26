@@ -1,5 +1,7 @@
 package com.example.demoscope.common.jdbc;
 
+import com.example.demoscope.biz.evidence.ComponentKnowledgeConfig;
+import com.example.demoscope.constant.tool.DefaultComponentKnowledgeConfigs;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -47,161 +49,6 @@ public class JdbcToolSchemaInitializer {
             on conflict (query_code) do nothing
             """;
 
-    private static final List<ComponentSeed> DEFAULT_COMPONENT_CONFIGS = List.of(
-            seed(
-                    "spring-boot",
-                    "Spring Boot",
-                    List.of("spring boot", "springboot"),
-                    List.of("docs.spring.io"),
-                    List.of("https://docs.spring.io/spring-boot/"),
-                    List.of("spring-boot"),
-                    List.of("spring boot", "autoconfiguration", "starter"),
-                    100),
-            seed(
-                    "spring-framework",
-                    "Spring Framework",
-                    List.of("spring", "spring core"),
-                    List.of("docs.spring.io"),
-                    List.of("https://docs.spring.io/spring-framework/reference/"),
-                    List.of("spring", "spring-framework"),
-                    List.of("spring", "ioc", "dependency injection"),
-                    90),
-            seed(
-                    "spring-websocket",
-                    "Spring WebSocket",
-                    List.of("spring websocket", "spring ws", "stomp websocket"),
-                    List.of("docs.spring.io"),
-                    List.of(
-                            "https://docs.spring.io/spring-framework/reference/web/websocket.html"),
-                    List.of("spring-websocket", "spring", "websocket"),
-                    List.of("websocket", "stomp", "handshake", "TextWebSocketHandler"),
-                    100),
-            seed(
-                    "spring-security",
-                    "Spring Security",
-                    List.of("spring security"),
-                    List.of("docs.spring.io"),
-                    List.of("https://docs.spring.io/spring-security/reference/"),
-                    List.of("spring-security"),
-                    List.of("authentication", "authorization", "security filter chain"),
-                    105),
-            seed(
-                    "mybatis",
-                    "MyBatis",
-                    List.of("mybatis"),
-                    List.of("mybatis.org"),
-                    List.of("https://mybatis.org/mybatis-3/"),
-                    List.of("mybatis"),
-                    List.of("mapper", "resultmap", "dynamic sql"),
-                    90),
-            seed(
-                    "mybatis-plus",
-                    "MyBatis-Plus",
-                    List.of("mybatis plus", "mp"),
-                    List.of("baomidou.com"),
-                    List.of("https://baomidou.com/"),
-                    List.of("mybatis-plus"),
-                    List.of("base mapper", "wrapper", "mybatis plus"),
-                    95),
-            seed(
-                    "ruoyi",
-                    "RuoYi",
-                    List.of("ruoyi", "\u82e5\u4f9d"),
-                    List.of("ruoyi.vip"),
-                    List.of("https://ruoyi.vip/"),
-                    List.of("ruoyi"),
-                    List.of("ruoyi", "ruoyi cloud plus", "\u82e5\u4f9d"),
-                    100),
-            seed(
-                    "sa-token",
-                    "Sa-Token",
-                    List.of("sa token", "satoken"),
-                    List.of("sa-token.cc"),
-                    List.of("https://sa-token.cc/doc.html"),
-                    List.of("sa-token"),
-                    List.of("satoken", "stputil", "token session"),
-                    100),
-            seed(
-                    "redisson",
-                    "Redisson",
-                    List.of("redisson"),
-                    List.of("redisson.pro"),
-                    List.of("https://redisson.pro/docs/"),
-                    List.of("redisson"),
-                    List.of("redisson", "rlock", "distributed lock"),
-                    95),
-            seed(
-                    "redis",
-                    "Redis",
-                    List.of("redis"),
-                    List.of("redis.io"),
-                    List.of("https://redis.io/docs/latest/"),
-                    List.of("redis"),
-                    List.of("redis", "cache", "pubsub"),
-                    90),
-            seed(
-                    "postgresql",
-                    "PostgreSQL",
-                    List.of("postgres", "postgresql"),
-                    List.of("postgresql.org"),
-                    List.of("https://www.postgresql.org/docs/current/"),
-                    List.of("postgresql"),
-                    List.of("postgresql", "sql", "explain"),
-                    90),
-            seed(
-                    "pgvector",
-                    "pgvector",
-                    List.of("pg vector", "postgres vector"),
-                    List.of("github.com"),
-                    List.of("https://github.com/pgvector/pgvector"),
-                    List.of("pgvector"),
-                    List.of("pgvector", "vector similarity", "hnsw"),
-                    95),
-            seed(
-                    "nacos",
-                    "Nacos",
-                    List.of("nacos"),
-                    List.of("nacos.io"),
-                    List.of("https://nacos.io/docs/latest/"),
-                    List.of("nacos"),
-                    List.of("nacos", "service discovery", "configuration center"),
-                    90),
-            seed(
-                    "kafka",
-                    "Apache Kafka",
-                    List.of("kafka"),
-                    List.of("kafka.apache.org"),
-                    List.of("https://kafka.apache.org/documentation/"),
-                    List.of("apache-kafka"),
-                    List.of("kafka", "consumer", "producer"),
-                    90),
-            seed(
-                    "rabbitmq",
-                    "RabbitMQ",
-                    List.of("rabbit mq", "rabbitmq"),
-                    List.of("rabbitmq.com"),
-                    List.of("https://www.rabbitmq.com/docs"),
-                    List.of("rabbitmq"),
-                    List.of("rabbitmq", "amqp", "exchange"),
-                    90),
-            seed(
-                    "openai-api",
-                    "OpenAI API",
-                    List.of("openai", "openai api"),
-                    List.of("platform.openai.com"),
-                    List.of("https://platform.openai.com/docs/"),
-                    List.of("openai-api"),
-                    List.of("openai api", "function calling", "tool calling"),
-                    100),
-            seed(
-                    "langchain4j",
-                    "LangChain4j",
-                    List.of("langchain4j"),
-                    List.of("docs.langchain4j.dev"),
-                    List.of("https://docs.langchain4j.dev/"),
-                    List.of("langchain4j"),
-                    List.of("langchain4j", "chat model", "ai services"),
-                    95));
     private static final List<DatabaseQuerySeed> DEFAULT_DATABASE_QUERY_CONFIGS = List.of(
             databaseSeed(
                     "interview_session_summary",
@@ -380,28 +227,31 @@ public class JdbcToolSchemaInitializer {
     }
 
     public void initializeDefaultComponentConfigs() {
-        for (ComponentSeed seed : DEFAULT_COMPONENT_CONFIGS) {
+        for (ComponentKnowledgeConfig config : DefaultComponentKnowledgeConfigs.values()) {
             jdbc.update(
                     INSERT_COMPONENT_SQL,
-                    stableId(seed.componentCode()),
-                    seed.componentCode(),
-                    seed.componentName(),
-                    writeJson(seed.componentCode(), "aliases", seed.aliases()),
-                    writeJson(seed.componentCode(), "officialDomains", seed.officialDomains()),
+                    stableId(config.componentCode()),
+                    config.componentCode(),
+                    config.componentName(),
+                    writeJson(config.componentCode(), "aliases", config.aliases()),
                     writeJson(
-                            seed.componentCode(),
+                            config.componentCode(),
+                            "officialDomains",
+                            config.officialDomains()),
+                    writeJson(
+                            config.componentCode(),
                             "officialEntryUrls",
-                            seed.officialEntryUrls()),
+                            config.officialEntryUrls()),
                     writeJson(
-                            seed.componentCode(),
+                            config.componentCode(),
                             "stackOverflowTags",
-                            seed.stackOverflowTags()),
+                            config.stackOverflowTags()),
                     writeJson(
-                            seed.componentCode(),
+                            config.componentCode(),
                             "backendKeywords",
-                            seed.backendKeywords()),
-                    seed.priority(),
-                    true);
+                            config.backendKeywords()),
+                    config.priority(),
+                    config.enabled());
         }
     }
 
@@ -456,26 +306,6 @@ public class JdbcToolSchemaInitializer {
                         .getBytes(StandardCharsets.UTF_8));
     }
 
-    private static ComponentSeed seed(
-            String componentCode,
-            String componentName,
-            List<String> aliases,
-            List<String> officialDomains,
-            List<String> officialEntryUrls,
-            List<String> stackOverflowTags,
-            List<String> backendKeywords,
-            int priority) {
-        return new ComponentSeed(
-                componentCode,
-                componentName,
-                List.copyOf(aliases),
-                List.copyOf(officialDomains),
-                List.copyOf(officialEntryUrls),
-                List.copyOf(stackOverflowTags),
-                List.copyOf(backendKeywords),
-                priority);
-    }
-
     private static DatabaseQuerySeed databaseSeed(
             String queryCode,
             String businessType,
@@ -498,17 +328,6 @@ public class JdbcToolSchemaInitializer {
                 userScopeField,
                 defaultOrderBy,
                 maxLimit);
-    }
-
-    private record ComponentSeed(
-            String componentCode,
-            String componentName,
-            List<String> aliases,
-            List<String> officialDomains,
-            List<String> officialEntryUrls,
-            List<String> stackOverflowTags,
-            List<String> backendKeywords,
-            int priority) {
     }
 
     private record DatabaseQuerySeed(

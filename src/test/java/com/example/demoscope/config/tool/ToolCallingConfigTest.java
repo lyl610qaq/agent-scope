@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.example.demoscope.biz.database.DatabaseQueryTool;
 import com.example.demoscope.biz.evidence.ComponentEvidenceTool;
+import com.example.demoscope.biz.evidence.ComponentKnowledgeConfigRepository;
 import com.example.demoscope.biz.rag.RagKnowledgeTool;
 import com.example.demoscope.biz.tool.FunctionToolRegistry;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
@@ -21,6 +22,7 @@ import com.example.demoscope.common.llm.OpenAiChatCompletion;
 import com.example.demoscope.common.llm.OpenAiChatCompletionClient;
 import com.example.demoscope.common.llm.OpenAiChatMessage;
 import com.example.demoscope.common.llm.StreamingChatTextModel;
+import com.example.demoscope.common.tavily.TavilySearchClient;
 import com.example.demoscope.common.tool.FunctionTool;
 import com.example.demoscope.common.tool.FunctionToolDefinition;
 import com.example.demoscope.common.tool.ToolCallArguments;
@@ -64,10 +66,13 @@ class ToolCallingConfigTest {
                             context.getBean(FunctionToolRegistry.class);
                     assertThat(registry.definitions())
                             .extracting(FunctionToolDefinition::name)
-                            .containsExactly(
-                                    "search_component_evidence",
-                                    "query_rag_knowledge",
-                                    "query_database");
+                            .containsExactly("search_component_evidence");
+                    assertThat(context).hasSingleBean(ComponentEvidenceTool.class);
+                    assertThat(context).doesNotHaveBean(RagKnowledgeTool.class);
+                    assertThat(context).doesNotHaveBean(DatabaseQueryTool.class);
+                    assertThat(context.getBean(ComponentKnowledgeConfigRepository.class)
+                                    .findAllEnabled())
+                            .hasSize(17);
 
                     ObjectMapper objectMapper = context.getBean(ObjectMapper.class);
                     FunctionTool componentEvidence =
@@ -149,6 +154,7 @@ class ToolCallingConfigTest {
                     assertThat(context).doesNotHaveBean(ComponentEvidenceTool.class);
                     assertThat(context).doesNotHaveBean(RagKnowledgeTool.class);
                     assertThat(context).doesNotHaveBean(DatabaseQueryTool.class);
+                    assertThat(context).doesNotHaveBean(TavilySearchClient.class);
                     assertThat(context).hasSingleBean(ToolCallingModelService.class);
 
                     ToolCallingModelService service =
@@ -159,7 +165,8 @@ class ToolCallingConfigTest {
                                     ToolCallContext.unknown()))
                             .contains("plain:")
                             .contains("system text")
-                            .contains("user text");
+                            .contains("user text")
+                            .doesNotContain("工具调用规则");
                 });
     }
 
@@ -174,6 +181,24 @@ class ToolCallingConfigTest {
                 .run(context -> {
                     assertThat(context).doesNotHaveBean(JdbcToolSchemaInitializer.class);
                     verifyNoInteractions(context.getBean(JdbcOperations.class));
+                });
+    }
+
+    @Test
+    void enablesRagToolOnlyWhenPgvectorIsEnabledAndDependenciesExist() {
+        contextRunner
+                .withPropertyValues(
+                        "agentscope.tools.enabled=true",
+                        "agentscope.pgvector.enabled=true")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(ComponentEvidenceTool.class);
+                    assertThat(context).hasSingleBean(RagKnowledgeTool.class);
+                    assertThat(context).doesNotHaveBean(DatabaseQueryTool.class);
+                    assertThat(context.getBean(FunctionToolRegistry.class).definitions())
+                            .extracting(FunctionToolDefinition::name)
+                            .containsExactly(
+                                    "search_component_evidence",
+                                    "query_rag_knowledge");
                 });
     }
 

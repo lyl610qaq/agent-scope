@@ -163,7 +163,10 @@ public final class ToolCallingModelService {
             String systemPrompt,
             String userPrompt) {
         List<OpenAiChatMessage> messages = new ArrayList<>();
-        messages.add(OpenAiChatMessage.system(promptPolicy.apply(systemPrompt)));
+        String effectiveSystemPrompt = registry.definitions().isEmpty()
+                ? systemPrompt
+                : promptPolicy.apply(systemPrompt);
+        messages.add(OpenAiChatMessage.system(effectiveSystemPrompt));
         messages.add(OpenAiChatMessage.user(userPrompt));
         return messages;
     }
