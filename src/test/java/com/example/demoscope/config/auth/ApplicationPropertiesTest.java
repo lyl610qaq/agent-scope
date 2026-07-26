@@ -28,7 +28,7 @@ class ApplicationPropertiesTest {
         Properties properties = loadProperties();
 
         assertEquals(
-                "${AGENTSCOPE_AUTH_ENABLED:true}",
+                "${AGENTSCOPE_AUTH_ENABLED:false}",
                 properties.getProperty("agentscope.auth.enabled"));
         assertEquals(
                 "${AGENTSCOPE_AUTH_ANONYMOUS_USER_ID:anonymous}",
