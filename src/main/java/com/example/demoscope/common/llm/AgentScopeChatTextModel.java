@@ -517,6 +517,8 @@ public class AgentScopeChatTextModel
                 }
                 emitDelta(payload, onDelta, result);
             }
+            throw new IllegalStateException(
+                    "OpenAI compatible stream ended before [DONE].");
         }
         catch (IOException exception) {
             throw new RecordedCallFailure(
@@ -532,7 +534,6 @@ public class AgentScopeChatTextModel
                     result.usage(),
                     exception);
         }
-        return result;
     }
 
     private void emitDelta(

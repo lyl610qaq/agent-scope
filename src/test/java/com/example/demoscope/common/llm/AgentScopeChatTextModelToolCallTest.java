@@ -513,6 +513,38 @@ class AgentScopeChatTextModelToolCallTest {
     }
 
     @Test
+    void rejectsStreamThatEndsBeforeDoneMarker() throws Exception {
+        startServer(exchange -> respond(
+                exchange,
+                200,
+                """
+                        data: {"id":"chatcmpl-truncated-1","choices":[{"delta":{"content":"partial"}}],"usage":{"prompt_tokens":4,"completion_tokens":1,"total_tokens":5}}
+
+                        """));
+        CapturingTokenUsageRecorder recorder = new CapturingTokenUsageRecorder();
+        AgentScopeChatTextModel model = model("test-api-key", recorder);
+        List<String> deltas = new ArrayList<>();
+
+        assertThatThrownBy(() -> model.completeStream(
+                List.of(OpenAiChatMessage.user("hello")),
+                List.of(),
+                deltas::add))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("OpenAI compatible stream ended before [DONE].");
+
+        assertThat(deltas).containsExactly("partial");
+        assertThat(recorder.records).singleElement().satisfies(record -> {
+            assertThat(record.responseId()).isEqualTo("chatcmpl-truncated-1");
+            assertThat(record.promptTokens()).isEqualTo(4);
+            assertThat(record.completionTokens()).isEqualTo(1);
+            assertThat(record.totalTokens()).isEqualTo(5);
+            assertThat(record.status()).isEqualTo("FAILED");
+            assertThat(record.errorMessage())
+                    .isEqualTo("OpenAI compatible stream ended before [DONE].");
+        });
+    }
+
+    @Test
     void preservesStreamingMetadataWhenLaterChunkFails() throws Exception {
         startServer(exchange -> respond(
                 exchange,
