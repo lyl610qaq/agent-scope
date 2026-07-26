@@ -71,6 +71,24 @@ class ApplicationPropertiesTest {
                 properties.getProperty("agentscope.memory.short-term.ttl"));
     }
 
+    @Test
+    void pgvectorUsesEnvironmentBackedPostgresqlDefaultsWithoutStoredPassword()
+            throws Exception {
+        Properties properties = loadProperties();
+
+        assertEquals(
+                "${AGENTSCOPE_PGVECTOR_URL:jdbc:postgresql://127.0.0.1:5432/agentscope}",
+                properties.getProperty("agentscope.pgvector.url"));
+        assertEquals(
+                "${AGENTSCOPE_PGVECTOR_USERNAME:postgres}",
+                properties.getProperty("agentscope.pgvector.username"));
+        assertEquals(
+                "${AGENTSCOPE_PGVECTOR_PASSWORD:}",
+                properties.getProperty("agentscope.pgvector.password"));
+        assertFalse(properties.getProperty("agentscope.pgvector.password")
+                .contains("123456"));
+    }
+
     private Properties loadProperties() throws Exception {
         Properties properties = new Properties();
         try (InputStream input = Files.newInputStream(
