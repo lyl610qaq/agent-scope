@@ -46,12 +46,13 @@ class AgentScopeChatTextModelTest {
         server.createContext("/v1/chat/completions", exchange -> respondWithStream(exchange, requestBody));
         server.start();
         CapturingTokenUsageRecorder recorder = new CapturingTokenUsageRecorder();
+        CapturingRequestLogger requestLogger = new CapturingRequestLogger();
         try {
             AgentScopeChatTextModel model = new AgentScopeChatTextModel(
                     "test-api-key",
                     "test-model",
                     "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
-                    new OpenAiRequestLogger(),
+                    requestLogger,
                     recorder,
                     clock);
             List<String> deltas = new ArrayList<>();
@@ -64,6 +65,9 @@ class AgentScopeChatTextModelTest {
             assertTrue(requestBody.get().contains("\"stream\":true"));
             assertTrue(requestBody.get().contains("\"stream_options\":{\"include_usage\":true}"));
             assertTrue(requestBody.get().contains("\"model\":\"test-model\""));
+            assertEquals(List.of(true), requestLogger.streamModes);
+            assertEquals(List.of(0), requestLogger.toolCounts);
+            assertEquals(requestBody.get(), requestLogger.requestBodies.get(0));
             assertEquals(1, recorder.records.size());
             TokenUsageRecord record = recorder.records.get(0);
             assertEquals("user-42", record.userId());
@@ -90,12 +94,13 @@ class AgentScopeChatTextModelTest {
         server.createContext("/v1/chat/completions", exchange -> respondWithChatCompletion(exchange, requestBody));
         server.start();
         CapturingTokenUsageRecorder recorder = new CapturingTokenUsageRecorder();
+        CapturingRequestLogger requestLogger = new CapturingRequestLogger();
         try {
             AgentScopeChatTextModel model = new AgentScopeChatTextModel(
                     "test-api-key",
                     "test-model",
                     "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
-                    new OpenAiRequestLogger(),
+                    requestLogger,
                     recorder,
                     clock);
 
@@ -105,6 +110,9 @@ class AgentScopeChatTextModelTest {
 
             assertEquals("answer", answer);
             assertTrue(requestBody.get().contains("\"stream\":false"));
+            assertEquals(List.of(false), requestLogger.streamModes);
+            assertEquals(List.of(0), requestLogger.toolCounts);
+            assertEquals(requestBody.get(), requestLogger.requestBodies.get(0));
             assertEquals(1, recorder.records.size());
             TokenUsageRecord record = recorder.records.get(0);
             assertEquals("chatcmpl-1", record.responseId());
@@ -169,6 +177,27 @@ class AgentScopeChatTextModelTest {
         @Override
         public void record(TokenUsageRecord record) {
             records.add(record);
+        }
+    }
+
+    private static final class CapturingRequestLogger
+            extends OpenAiRequestLogger {
+
+        private final List<Boolean> streamModes = new ArrayList<>();
+        private final List<Integer> toolCounts = new ArrayList<>();
+        private final List<String> requestBodies = new ArrayList<>();
+
+        @Override
+        public void logModelRequest(
+                String apiKey,
+                String completionsUrl,
+                String modelName,
+                boolean stream,
+                int toolCount,
+                String requestBody) {
+            streamModes.add(stream);
+            toolCounts.add(toolCount);
+            requestBodies.add(requestBody);
         }
     }
 }

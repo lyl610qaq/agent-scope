@@ -119,7 +119,6 @@ public class AgentScopeChatTextModel
     @Override
     public String generate(String systemPrompt, String userPrompt) {
         validateApiKey();
-        requestLogger.logChatRequest(apiKey, baseUri.toString(), modelName, userPrompt);
         OpenAiChatCompletion completion = complete(
                 promptMessages(systemPrompt, userPrompt),
                 List.of());
@@ -132,11 +131,6 @@ public class AgentScopeChatTextModel
             String userPrompt,
             Consumer<String> onDelta) {
         validateApiKey();
-        requestLogger.logStreamingChatRequest(
-                apiKey,
-                baseUri.toString(),
-                modelName,
-                userPrompt);
         completeStream(promptMessages(systemPrompt, userPrompt), onDelta);
     }
 
@@ -149,6 +143,13 @@ public class AgentScopeChatTextModel
         List<FunctionToolDefinition> safeTools =
                 List.copyOf(Objects.requireNonNull(tools, "tools"));
         String requestBody = requestBody(safeMessages, safeTools, false);
+        requestLogger.logModelRequest(
+                apiKey,
+                completionsUri.toString(),
+                modelName,
+                false,
+                safeTools.size(),
+                requestBody);
         return executeRecorded(false, requestBody, () -> sendJsonRequest(requestBody));
     }
 
@@ -163,6 +164,13 @@ public class AgentScopeChatTextModel
                 List.copyOf(Objects.requireNonNull(tools, "tools"));
         String requestBody =
                 requestBody(requireMessages(messages), safeTools, true);
+        requestLogger.logModelRequest(
+                apiKey,
+                completionsUri.toString(),
+                modelName,
+                true,
+                safeTools.size(),
+                requestBody);
         return executeRecorded(
                 true,
                 requestBody,

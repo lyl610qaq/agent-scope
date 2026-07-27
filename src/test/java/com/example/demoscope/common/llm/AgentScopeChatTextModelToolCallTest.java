@@ -95,7 +95,9 @@ class AgentScopeChatTextModelToolCallTest {
                     """);
         });
         CapturingTokenUsageRecorder recorder = new CapturingTokenUsageRecorder();
-        AgentScopeChatTextModel model = model("test-api-key", recorder);
+        CapturingRequestLogger requestLogger = new CapturingRequestLogger();
+        AgentScopeChatTextModel model =
+                model("test-api-key", recorder, requestLogger);
         List<FunctionToolDefinition> tools = List.of(
                 definition("search_component_evidence"),
                 definition("query_rag_knowledge"));
@@ -114,6 +116,9 @@ class AgentScopeChatTextModelToolCallTest {
                 .isEqualTo("function");
         assertThat(request.path("tools").get(0).path("function").path("parameters")
                 .path("type").asText()).isEqualTo("object");
+        assertThat(requestLogger.streamModes).containsExactly(false);
+        assertThat(requestLogger.toolCounts).containsExactly(2);
+        assertThat(requestLogger.requestBodies).containsExactly(body.get());
         assertThat(completion.responseId()).isEqualTo("chatcmpl-tool-1");
         assertThat(completion.content()).isNull();
         assertThat(completion.toolCalls())
@@ -146,7 +151,9 @@ class AgentScopeChatTextModelToolCallTest {
                     """);
         });
         CapturingTokenUsageRecorder recorder = new CapturingTokenUsageRecorder();
-        AgentScopeChatTextModel model = model("test-api-key", recorder);
+        CapturingRequestLogger requestLogger = new CapturingRequestLogger();
+        AgentScopeChatTextModel model =
+                model("test-api-key", recorder, requestLogger);
         List<String> deltas = new ArrayList<>();
 
         OpenAiChatCompletion completion = model.completeStream(
@@ -160,6 +167,9 @@ class AgentScopeChatTextModelToolCallTest {
                 .isTrue();
         assertThat(request.path("tool_choice").asText()).isEqualTo("auto");
         assertThat(request.path("tools")).hasSize(1);
+        assertThat(requestLogger.streamModes).containsExactly(true);
+        assertThat(requestLogger.toolCounts).containsExactly(1);
+        assertThat(requestLogger.requestBodies).containsExactly(body.get());
         assertThat(deltas).containsExactly("hello", " world");
         assertThat(completion.responseId()).isEqualTo("chatcmpl-text-stream-1");
         assertThat(completion.content()).isEqualTo("hello world");
@@ -805,11 +815,18 @@ class AgentScopeChatTextModelToolCallTest {
     private AgentScopeChatTextModel model(
             String apiKey,
             TokenUsageRecorder recorder) {
+        return model(apiKey, recorder, new OpenAiRequestLogger());
+    }
+
+    private AgentScopeChatTextModel model(
+            String apiKey,
+            TokenUsageRecorder recorder,
+            OpenAiRequestLogger requestLogger) {
         return new AgentScopeChatTextModel(
                 apiKey,
                 "test-model",
                 baseUrl() + "/v1/",
-                new OpenAiRequestLogger(),
+                requestLogger,
                 recorder,
                 CLOCK);
     }
@@ -861,6 +878,27 @@ class AgentScopeChatTextModelToolCallTest {
         @Override
         public void record(TokenUsageRecord record) {
             records.add(record);
+        }
+    }
+
+    private static final class CapturingRequestLogger
+            extends OpenAiRequestLogger {
+
+        private final List<Boolean> streamModes = new ArrayList<>();
+        private final List<Integer> toolCounts = new ArrayList<>();
+        private final List<String> requestBodies = new ArrayList<>();
+
+        @Override
+        public void logModelRequest(
+                String apiKey,
+                String completionsUrl,
+                String modelName,
+                boolean stream,
+                int toolCount,
+                String requestBody) {
+            streamModes.add(stream);
+            toolCounts.add(toolCount);
+            requestBodies.add(requestBody);
         }
     }
 
