@@ -33,11 +33,16 @@ public class OpenAiRequestLogger {
                             requestBody));
         }
         catch (RuntimeException exception) {
-            log.warn(
-                    "MODEL_REQUEST_LOG_FAILED purpose={} stream={} model={}",
-                    ModelCallPurposeContextHolder.current(),
-                    stream,
-                    modelName);
+            try {
+                log.warn(
+                        "MODEL_REQUEST_LOG_FAILED purpose={} stream={} model={}",
+                        ModelCallPurposeContextHolder.current(),
+                        stream,
+                        modelName);
+            }
+            catch (RuntimeException ignored) {
+                // Request logging must never affect the model call.
+            }
         }
     }
 
@@ -53,17 +58,22 @@ public class OpenAiRequestLogger {
                 MODEL_REQUEST purpose=%s transport=HTTP stream=%s model=%s tools=%d
                 curl --request POST \\
                   --url %s \\
-                  -H "Content-Type: application/json" \\
-                  -H "Authorization: Bearer %s" \\
-                  -d '%s'
+                  -H %s \\
+                  -H %s \\
+                  -d %s
                 """.formatted(
                 purpose,
                 stream,
                 modelName,
                 toolCount,
-                completionsUrl,
-                maskApiKey(apiKey),
-                sanitizer.sanitize(requestBody));
+                shellQuote(completionsUrl),
+                shellQuote("Content-Type: application/json"),
+                shellQuote("Authorization: Bearer " + maskApiKey(apiKey)),
+                shellQuote(sanitizer.sanitize(requestBody)));
+    }
+
+    private String shellQuote(String value) {
+        return "'" + value.replace("'", "'\"'\"'") + "'";
     }
 
     private String maskApiKey(String apiKey) {

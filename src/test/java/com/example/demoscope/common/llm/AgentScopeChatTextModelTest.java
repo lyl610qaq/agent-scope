@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
@@ -180,6 +181,39 @@ class AgentScopeChatTextModelTest {
         }
     }
 
+    @Test
+    void requestLoggerFailureDoesNotPreventHttpRequests() throws Exception {
+        AtomicInteger requestCount = new AtomicInteger();
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            requestCount.incrementAndGet();
+            respondWithChatCompletion(exchange, requestBody);
+        });
+        server.start();
+        try {
+            AgentScopeChatTextModel model = new AgentScopeChatTextModel(
+                    "test-api-key",
+                    "test-model",
+                    "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
+                    new ThrowingRequestLogger(),
+                    new CapturingTokenUsageRecorder(),
+                    clock);
+
+            String generated = model.generate("system", "generated request");
+            OpenAiChatCompletion completed = model.complete(
+                    List.of(OpenAiChatMessage.user("direct request")),
+                    List.of());
+
+            assertEquals("answer", generated);
+            assertEquals("answer", completed.content());
+            assertEquals(2, requestCount.get());
+            assertTrue(requestBody.get().contains("direct request"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static final class CapturingRequestLogger
             extends OpenAiRequestLogger {
 
@@ -198,6 +232,21 @@ class AgentScopeChatTextModelTest {
             streamModes.add(stream);
             toolCounts.add(toolCount);
             requestBodies.add(requestBody);
+        }
+    }
+
+    private static final class ThrowingRequestLogger
+            extends OpenAiRequestLogger {
+
+        @Override
+        public void logModelRequest(
+                String apiKey,
+                String completionsUrl,
+                String modelName,
+                boolean stream,
+                int toolCount,
+                String requestBody) {
+            throw new IllegalStateException("request logger failed");
         }
     }
 }

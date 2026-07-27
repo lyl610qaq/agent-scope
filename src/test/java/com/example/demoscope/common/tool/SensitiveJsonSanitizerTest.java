@@ -130,4 +130,36 @@ class SensitiveJsonSanitizerTest {
                 .doesNotContain("token-secret")
                 .doesNotContain("proxy-secret");
     }
+
+    @Test
+    void redactsBareSkCredentialsInsideJsonStrings() throws Exception {
+        SensitiveJsonSanitizer sanitizer = new SensitiveJsonSanitizer(
+                OBJECT_MAPPER,
+                200_000);
+
+        String sanitized = sanitizer.sanitize("""
+                {
+                  "message": "use sk-live-secret",
+                  "tool": {"description": "call with sk-tool_secret-123"}
+                }
+                """);
+        JsonNode root = OBJECT_MAPPER.readTree(sanitized);
+
+        assertThat(root.path("message").asText()).isEqualTo("use [REDACTED]");
+        assertThat(root.path("tool").path("description").asText())
+                .isEqualTo("call with [REDACTED]");
+        assertThat(sanitized)
+                .doesNotContain("sk-live-secret")
+                .doesNotContain("sk-tool_secret-123");
+    }
+
+    @Test
+    void leavesShortSkLabelsUntouched() {
+        SensitiveJsonSanitizer sanitizer = new SensitiveJsonSanitizer(
+                OBJECT_MAPPER,
+                200_000);
+        String safe = "{\"message\":\"use sk-demo as a label\"}";
+
+        assertThat(sanitizer.sanitize(safe)).isEqualTo(safe);
+    }
 }

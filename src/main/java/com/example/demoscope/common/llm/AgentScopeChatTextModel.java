@@ -143,13 +143,7 @@ public class AgentScopeChatTextModel
         List<FunctionToolDefinition> safeTools =
                 List.copyOf(Objects.requireNonNull(tools, "tools"));
         String requestBody = requestBody(safeMessages, safeTools, false);
-        requestLogger.logModelRequest(
-                apiKey,
-                completionsUri.toString(),
-                modelName,
-                false,
-                safeTools.size(),
-                requestBody);
+        logModelRequestSafely(false, safeTools.size(), requestBody);
         return executeRecorded(false, requestBody, () -> sendJsonRequest(requestBody));
     }
 
@@ -164,17 +158,29 @@ public class AgentScopeChatTextModel
                 List.copyOf(Objects.requireNonNull(tools, "tools"));
         String requestBody =
                 requestBody(requireMessages(messages), safeTools, true);
-        requestLogger.logModelRequest(
-                apiKey,
-                completionsUri.toString(),
-                modelName,
-                true,
-                safeTools.size(),
-                requestBody);
+        logModelRequestSafely(true, safeTools.size(), requestBody);
         return executeRecorded(
                 true,
                 requestBody,
                 () -> sendStreamRequest(requestBody, safeOnDelta));
+    }
+
+    private void logModelRequestSafely(
+            boolean stream,
+            int toolCount,
+            String requestBody) {
+        try {
+            requestLogger.logModelRequest(
+                    apiKey,
+                    completionsUri.toString(),
+                    modelName,
+                    stream,
+                    toolCount,
+                    requestBody);
+        }
+        catch (RuntimeException ignored) {
+            // Diagnostics must never prevent the HTTP request.
+        }
     }
 
     private List<OpenAiChatMessage> promptMessages(

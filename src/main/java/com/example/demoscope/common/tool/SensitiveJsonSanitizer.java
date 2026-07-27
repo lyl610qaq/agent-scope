@@ -56,6 +56,8 @@ public final class SensitiveJsonSanitizer {
                     + "[^\\s,;\\}\\]]+)");
     private static final Pattern AUTH_CREDENTIAL_PATTERN = Pattern.compile(
             "(?i)\\b(" + AUTH_SCHEME_PATTERN + ")");
+    private static final Pattern BARE_SK_CREDENTIAL_PATTERN = Pattern.compile(
+            "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_-])");
     private static final Pattern AUTHORIZATION_ASSIGNMENT_PATTERN = Pattern.compile(
             "(?i)(\\b(?:proxy[-_]?authorization|authorization)\\b\\s*[:=]\\s*)"
                     + "[^\\r\\n]*");
@@ -149,7 +151,9 @@ public final class SensitiveJsonSanitizer {
                 .replaceAll(match -> Matcher.quoteReplacement(
                         match.group(1) + "\"" + REDACTED + "\""));
         String keySanitized = replaceSensitiveAssignments(authorizationSanitized);
-        return AUTH_CREDENTIAL_PATTERN.matcher(keySanitized)
+        String authCredentialSanitized = AUTH_CREDENTIAL_PATTERN.matcher(keySanitized)
+                .replaceAll(Matcher.quoteReplacement(REDACTED));
+        return BARE_SK_CREDENTIAL_PATTERN.matcher(authCredentialSanitized)
                 .replaceAll(Matcher.quoteReplacement(REDACTED));
     }
 
