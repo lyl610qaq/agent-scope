@@ -2,6 +2,8 @@ package com.example.demoscope.service.chat;
 
 import com.example.demoscope.biz.chat.PromptContextBuilder;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
+import com.example.demoscope.common.llm.ModelCallPurpose;
+import com.example.demoscope.common.llm.ModelCallPurposeContextHolder;
 import com.example.demoscope.common.llm.TokenUsageContext;
 import com.example.demoscope.common.llm.TokenUsageContextHolder;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
@@ -79,11 +81,13 @@ public class StreamingAgentChatService {
                                             null,
                                             eventSink);
                             String completedAnswer =
-                                    modelService.generateStream(
-                                            systemPrompt,
-                                            modelPrompt,
-                                            toolCallContext,
-                                            onDelta);
+                                    ModelCallPurposeContextHolder.callWithPurpose(
+                                            ModelCallPurpose.CHAT_RESPONSE,
+                                            () -> modelService.generateStream(
+                                                    systemPrompt,
+                                                    modelPrompt,
+                                                    toolCallContext,
+                                                    onDelta));
                             memoryOrchestrator.recordTurn(
                                     userId,
                                     conversationId,

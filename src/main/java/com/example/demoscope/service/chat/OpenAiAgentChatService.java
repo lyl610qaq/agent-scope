@@ -2,6 +2,8 @@ package com.example.demoscope.service.chat;
 
 import com.example.demoscope.biz.chat.PromptContextBuilder;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
+import com.example.demoscope.common.llm.ModelCallPurpose;
+import com.example.demoscope.common.llm.ModelCallPurposeContextHolder;
 import com.example.demoscope.common.llm.TokenUsageContext;
 import com.example.demoscope.common.llm.TokenUsageContextHolder;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
@@ -62,10 +64,12 @@ public class OpenAiAgentChatService implements AgentChatService {
                                             "CHAT",
                                             null,
                                             ToolCallEventSink.noop());
-                            String answer = modelService.generate(
-                                    systemPrompt,
-                                    modelPrompt,
-                                    toolCallContext);
+                            String answer = ModelCallPurposeContextHolder.callWithPurpose(
+                                    ModelCallPurpose.CHAT_RESPONSE,
+                                    () -> modelService.generate(
+                                            systemPrompt,
+                                            modelPrompt,
+                                            toolCallContext));
                             memoryOrchestrator.recordTurn(
                                     userId,
                                     conversationId,

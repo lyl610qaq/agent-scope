@@ -48,6 +48,14 @@ public final class InterviewAiJsonClient {
     }
 
     private String generate(String systemPrompt, String userPrompt) {
+        return ModelCallPurposeContextHolder.callWithPurpose(
+                ModelCallPurpose.INTERVIEW,
+                () -> generateWithTokenUsageContext(systemPrompt, userPrompt));
+    }
+
+    private String generateWithTokenUsageContext(
+            String systemPrompt,
+            String userPrompt) {
         Supplier<String> operation = () -> generateWithToolContext(
                 systemPrompt,
                 userPrompt);

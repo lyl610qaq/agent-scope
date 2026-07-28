@@ -5,6 +5,7 @@ import com.example.demoscope.domain.interview.InterviewAiContracts;
 import com.example.demoscope.common.llm.InterviewAiJsonClient;
 import com.example.demoscope.common.tool.ToolCallContext;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -91,10 +92,12 @@ class InterviewAiJsonClientTest {
     @Test
     void usesInterviewTokenUsageContextWhenNoContextExists() {
         AtomicReference<TokenUsageContext> context = new AtomicReference<>();
+        AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
         ToolCallingModelService model = mock(ToolCallingModelService.class);
         when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
                 .thenAnswer(invocation -> {
             context.set(TokenUsageContextHolder.current());
+            modelPurpose.set(ModelCallPurposeContextHolder.current());
             return """
                     {"question":"Explain HashMap","skillTags":["JAVA"],"evidenceIds":[]}
                     """;
@@ -106,6 +109,37 @@ class InterviewAiJsonClientTest {
                 InterviewAiContracts.GeneratedQuestion.class);
 
         assertEquals("INTERVIEW", context.get().businessType());
+        assertEquals(ModelCallPurpose.INTERVIEW, modelPurpose.get());
+        assertEquals(
+                ModelCallPurpose.UNSPECIFIED,
+                ModelCallPurposeContextHolder.current());
+    }
+
+    @Test
+    void restoresPurposeWhenModelFails() {
+        IllegalStateException failure = new IllegalStateException("model unavailable");
+        AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
+        ToolCallingModelService model = mock(ToolCallingModelService.class);
+        when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
+                .thenAnswer(invocation -> {
+                    modelPurpose.set(ModelCallPurposeContextHolder.current());
+                    throw failure;
+                });
+        InterviewAiJsonClient client =
+                new InterviewAiJsonClient(model, new ObjectMapper());
+
+        IllegalStateException thrown = assertThrows(
+                IllegalStateException.class,
+                () -> client.call(
+                        "system",
+                        "prompt",
+                        InterviewAiContracts.GeneratedQuestion.class));
+
+        assertSame(failure, thrown);
+        assertEquals(ModelCallPurpose.INTERVIEW, modelPurpose.get());
+        assertEquals(
+                ModelCallPurpose.UNSPECIFIED,
+                ModelCallPurposeContextHolder.current());
     }
 
     private InterviewAiJsonClient clientReturning(String raw) {

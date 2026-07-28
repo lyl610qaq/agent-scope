@@ -1,6 +1,8 @@
 package com.example.demoscope.biz.memory;
 
 import com.example.demoscope.common.llm.ChatTextModel;
+import com.example.demoscope.common.llm.ModelCallPurpose;
+import com.example.demoscope.common.llm.ModelCallPurposeContextHolder;
 import com.example.demoscope.domain.memory.LongTermMemoryCandidate;
 import com.example.demoscope.domain.memory.LongTermMemoryCategory;
 import com.example.demoscope.domain.memory.MemoryTurn;
@@ -21,8 +23,10 @@ class ModelLongTermMemoryExtractorTest {
     @Test
     void parsesStrictJsonCandidatesFromModel() {
         AtomicReference<String> receivedUserPrompt = new AtomicReference<>();
+        AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
         ChatTextModel model = (systemPrompt, userPrompt) -> {
             receivedUserPrompt.set(userPrompt);
+            modelPurpose.set(ModelCallPurposeContextHolder.current());
             return """
                     [
                       {
@@ -46,6 +50,10 @@ class ModelLongTermMemoryExtractorTest {
         assertEquals(LongTermMemoryCategory.PREFERENCE, candidates.get(0).category());
         assertEquals("user prefers concise answers", candidates.get(0).text());
         assertTrue(receivedUserPrompt.get().contains("please keep answers concise"));
+        assertEquals(ModelCallPurpose.LONG_TERM_MEMORY_EXTRACTION, modelPurpose.get());
+        assertEquals(
+                ModelCallPurpose.UNSPECIFIED,
+                ModelCallPurposeContextHolder.current());
     }
 
     @Test
@@ -66,6 +74,23 @@ class ModelLongTermMemoryExtractorTest {
                                 """,
                         objectMapper)
                         .extract(turn()));
+    }
+
+    @Test
+    void restoresPurposeWhenModelFails() {
+        AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
+        ModelLongTermMemoryExtractor extractor = new ModelLongTermMemoryExtractor(
+                (systemPrompt, userPrompt) -> {
+                    modelPurpose.set(ModelCallPurposeContextHolder.current());
+                    throw new IllegalStateException("model unavailable");
+                },
+                new ObjectMapper());
+
+        assertEquals(List.of(), extractor.extract(turn()));
+        assertEquals(ModelCallPurpose.LONG_TERM_MEMORY_EXTRACTION, modelPurpose.get());
+        assertEquals(
+                ModelCallPurpose.UNSPECIFIED,
+                ModelCallPurposeContextHolder.current());
     }
 
     private MemoryTurn turn() {

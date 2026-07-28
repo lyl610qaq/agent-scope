@@ -13,6 +13,8 @@ import static org.mockito.Mockito.when;
 
 import com.example.demoscope.biz.chat.PromptContextBuilder;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
+import com.example.demoscope.common.llm.ModelCallPurpose;
+import com.example.demoscope.common.llm.ModelCallPurposeContextHolder;
 import com.example.demoscope.common.llm.TokenUsageContext;
 import com.example.demoscope.common.llm.TokenUsageContextHolder;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
@@ -43,6 +45,8 @@ class StreamingAgentChatServiceTest {
 
         AtomicReference<String> systemPrompt = new AtomicReference<>();
         AtomicReference<String> userPrompt = new AtomicReference<>();
+        AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
+        AtomicReference<ModelCallPurpose> recordPurpose = new AtomicReference<>();
         AtomicReference<TokenUsageContext> tokenUsageContext = new AtomicReference<>();
         AtomicReference<RequestMetadata> prepareMetadata = new AtomicReference<>();
         AtomicReference<RequestMetadata> recordMetadata = new AtomicReference<>();
@@ -60,6 +64,7 @@ class StreamingAgentChatServiceTest {
         org.mockito.Mockito.doAnswer(invocation -> {
             recordMetadata.set(RequestMetadataContextHolder.current()
                     .orElseThrow());
+            recordPurpose.set(ModelCallPurposeContextHolder.current());
             return null;
         }).when(orchestrator).recordTurn(
                 "user-42", "conversation-a", "question", "hello world");
@@ -68,6 +73,7 @@ class StreamingAgentChatServiceTest {
                 .thenAnswer(invocation -> {
                     systemPrompt.set(invocation.getArgument(0));
                     userPrompt.set(invocation.getArgument(1));
+                    modelPurpose.set(ModelCallPurposeContextHolder.current());
                     tokenUsageContext.set(TokenUsageContextHolder.current());
                     Consumer<String> onDelta = invocation.getArgument(3);
                     onDelta.accept("hello");
@@ -93,6 +99,11 @@ class StreamingAgentChatServiceTest {
         assertEquals("conversation-a", tokenUsageContext.get().conversationId());
         assertEquals(prepareMetadata.get(), recordMetadata.get());
         assertEquals(fixedClock().instant(), prepareMetadata.get().requestAt());
+        assertEquals(ModelCallPurpose.CHAT_RESPONSE, modelPurpose.get());
+        assertEquals(ModelCallPurpose.UNSPECIFIED, recordPurpose.get());
+        assertEquals(
+                ModelCallPurpose.UNSPECIFIED,
+                ModelCallPurposeContextHolder.current());
         verify(model).generateStream(
                 eq("You are a helpful AI assistant."),
                 anyString(),
@@ -106,9 +117,11 @@ class StreamingAgentChatServiceTest {
         MemoryOrchestrator orchestrator = mock(MemoryOrchestrator.class);
         when(orchestrator.prepare("user-42", "conversation-a", "question"))
                 .thenReturn(new MemoryContext(List.of(), List.of(), List.of()));
+        AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
         ToolCallingModelService model = mock(ToolCallingModelService.class);
         when(model.generateStream(anyString(), anyString(), any(ToolCallContext.class), any()))
                 .thenAnswer(invocation -> {
+                    modelPurpose.set(ModelCallPurposeContextHolder.current());
                     Consumer<String> onDelta = invocation.getArgument(3);
                     onDelta.accept("partial");
                     throw new IllegalStateException("model unavailable");
@@ -125,6 +138,10 @@ class StreamingAgentChatServiceTest {
                 () -> service.chat("user-42", "conversation-a", "question", ignored -> {
                 }));
 
+        assertEquals(ModelCallPurpose.CHAT_RESPONSE, modelPurpose.get());
+        assertEquals(
+                ModelCallPurpose.UNSPECIFIED,
+                ModelCallPurposeContextHolder.current());
         verify(orchestrator, never()).recordTurn(
                 anyString(),
                 anyString(),

@@ -1,6 +1,8 @@
 package com.example.demoscope.biz.memory;
 
 import com.example.demoscope.common.llm.ChatTextModel;
+import com.example.demoscope.common.llm.ModelCallPurpose;
+import com.example.demoscope.common.llm.ModelCallPurposeContextHolder;
 import com.example.demoscope.domain.memory.LongTermMemoryCandidate;
 import com.example.demoscope.domain.memory.LongTermMemoryCategory;
 import com.example.demoscope.domain.memory.LongTermMemoryExtractor;
@@ -41,7 +43,10 @@ public class ModelLongTermMemoryExtractor implements LongTermMemoryExtractor {
                 %s
                 """.formatted(turn.userMessage(), turn.assistantMessage());
         try {
-            JsonNode root = objectMapper.readTree(model.generate(SYSTEM_PROMPT, userPrompt));
+            String raw = ModelCallPurposeContextHolder.callWithPurpose(
+                    ModelCallPurpose.LONG_TERM_MEMORY_EXTRACTION,
+                    () -> model.generate(SYSTEM_PROMPT, userPrompt));
+            JsonNode root = objectMapper.readTree(raw);
             if (!root.isArray()) {
                 return List.of();
             }

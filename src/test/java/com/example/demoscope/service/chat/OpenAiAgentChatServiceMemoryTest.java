@@ -14,6 +14,8 @@ import static org.mockito.Mockito.when;
 
 import com.example.demoscope.biz.chat.PromptContextBuilder;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
+import com.example.demoscope.common.llm.ModelCallPurpose;
+import com.example.demoscope.common.llm.ModelCallPurposeContextHolder;
 import com.example.demoscope.common.llm.TokenUsageContext;
 import com.example.demoscope.common.llm.TokenUsageContextHolder;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
@@ -42,6 +44,8 @@ class OpenAiAgentChatServiceMemoryTest {
         when(orchestrator.prepare("user-42", "conversation-a", "question")).thenReturn(context);
         AtomicReference<String> systemPrompt = new AtomicReference<>();
         AtomicReference<String> userPrompt = new AtomicReference<>();
+        AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
+        AtomicReference<ModelCallPurpose> recordPurpose = new AtomicReference<>();
         AtomicReference<TokenUsageContext> tokenUsageContext = new AtomicReference<>();
         AtomicReference<RequestMetadata> prepareMetadata = new AtomicReference<>();
         AtomicReference<RequestMetadata> recordMetadata = new AtomicReference<>();
@@ -54,6 +58,7 @@ class OpenAiAgentChatServiceMemoryTest {
         doAnswer(invocation -> {
             recordMetadata.set(RequestMetadataContextHolder.current()
                     .orElseThrow());
+            recordPurpose.set(ModelCallPurposeContextHolder.current());
             return null;
         }).when(orchestrator).recordTurn(
                 "user-42", "conversation-a", "question", "answer");
@@ -62,6 +67,7 @@ class OpenAiAgentChatServiceMemoryTest {
                 .thenAnswer(invocation -> {
                     systemPrompt.set(invocation.getArgument(0));
                     userPrompt.set(invocation.getArgument(1));
+                    modelPurpose.set(ModelCallPurposeContextHolder.current());
                     tokenUsageContext.set(TokenUsageContextHolder.current());
                     return "answer";
                 });
@@ -82,6 +88,11 @@ class OpenAiAgentChatServiceMemoryTest {
         assertEquals("conversation-a", tokenUsageContext.get().conversationId());
         assertEquals(prepareMetadata.get(), recordMetadata.get());
         assertEquals(fixedClock().instant(), prepareMetadata.get().requestAt());
+        assertEquals(ModelCallPurpose.CHAT_RESPONSE, modelPurpose.get());
+        assertEquals(ModelCallPurpose.UNSPECIFIED, recordPurpose.get());
+        assertEquals(
+                ModelCallPurpose.UNSPECIFIED,
+                ModelCallPurposeContextHolder.current());
         verify(model).generate(eq("You are a helpful AI assistant."), anyString(), any(ToolCallContext.class));
         verify(orchestrator).recordTurn("user-42", "conversation-a", "question", "answer");
     }
@@ -91,9 +102,13 @@ class OpenAiAgentChatServiceMemoryTest {
         MemoryOrchestrator orchestrator = mock(MemoryOrchestrator.class);
         when(orchestrator.prepare("user-42", "conversation-a", "question"))
                 .thenReturn(new MemoryContext(List.of(), List.of(), List.of()));
+        AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
         ToolCallingModelService model = mock(ToolCallingModelService.class);
         when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
-                .thenThrow(new IllegalStateException("model unavailable"));
+                .thenAnswer(invocation -> {
+                    modelPurpose.set(ModelCallPurposeContextHolder.current());
+                    throw new IllegalStateException("model unavailable");
+                });
         OpenAiAgentChatService service = new OpenAiAgentChatService(
                 model,
                 orchestrator,
@@ -105,6 +120,10 @@ class OpenAiAgentChatServiceMemoryTest {
                 IllegalStateException.class,
                 () -> service.chat("user-42", "conversation-a", "question"));
 
+        assertEquals(ModelCallPurpose.CHAT_RESPONSE, modelPurpose.get());
+        assertEquals(
+                ModelCallPurpose.UNSPECIFIED,
+                ModelCallPurposeContextHolder.current());
         verify(orchestrator, never()).recordTurn(
                 anyString(),
                 anyString(),
