@@ -209,6 +209,7 @@ public final class ToolCallingModelService {
         Instant createdAt = clock.instant();
         long startedNanos = System.nanoTime();
         String toolName = call.functionName();
+        logToolCallStartedSafely(toolCallId, toolName, context, call.argumentsJson());
         context = withBestEffortEventSink(context, toolCallId);
         ToolCallResult result;
         boolean toolStarted = false;
@@ -231,13 +232,20 @@ public final class ToolCallingModelService {
             result = ToolCallResult.failed(toolName, safeFailureMessage(exception));
         }
 
+        long durationMs = durationMsSince(startedNanos);
+        logToolCallFinishedSafely(
+                toolCallId,
+                toolName,
+                context,
+                result,
+                durationMs);
         recordToolCallSafely(
                 toolCallId,
                 toolName,
                 context,
                 call.argumentsJson(),
                 result,
-                durationMsSince(startedNanos),
+                durationMs,
                 createdAt);
         if (toolStarted) {
             context.eventSink().finished(toolName, result.status(), result.evidenceCount());
@@ -275,9 +283,9 @@ public final class ToolCallingModelService {
                     throw exception;
                 }
                 catch (RuntimeException exception) {
-                    LOGGER.warn(
+                    warnSafely(
                             "Failed to emit tool call started event: {}",
-                            safeRecorderFailureMessage(exception));
+                            exception);
                 }
             }
 
@@ -294,9 +302,9 @@ public final class ToolCallingModelService {
                     throw exception;
                 }
                 catch (RuntimeException exception) {
-                    LOGGER.warn(
+                    warnSafely(
                             "Failed to emit tool call finished event: {}",
-                            safeRecorderFailureMessage(exception));
+                            exception);
                 }
             }
         };
@@ -371,9 +379,86 @@ public final class ToolCallingModelService {
                     createdAt);
         }
         catch (RuntimeException exception) {
-            LOGGER.warn(
+            warnSafely(
                     "Failed to record tool call audit: {}",
-                    safeRecorderFailureMessage(exception));
+                    exception);
+        }
+    }
+
+    private void logToolCallStartedSafely(
+            UUID toolCallId,
+            String toolName,
+            ToolCallContext context,
+            String rawArgumentsJson) {
+        try {
+            LOGGER.info(
+                    "TOOL_CALL_STARTED id={} businessType={} conversationId={} "
+                            + "tool={} arguments={}",
+                    toolCallId,
+                    nonBlankOrUnknown(context.businessType()),
+                    nonBlankOrUnknown(context.conversationId()),
+                    toolName,
+                    singleLine(sanitizer.sanitize(rawArgumentsJson)));
+        }
+        catch (RuntimeException exception) {
+            logToolCallFailureSafely("TOOL_CALL_STARTED", exception);
+        }
+    }
+
+    private void logToolCallFinishedSafely(
+            UUID toolCallId,
+            String toolName,
+            ToolCallContext context,
+            ToolCallResult result,
+            long durationMs) {
+        try {
+            String error = result.errorMessage() == null
+                    || result.errorMessage().isBlank()
+                    ? "none"
+                    : singleLine(sanitizer.sanitizePlainText(result.errorMessage()));
+            LOGGER.info(
+                    "TOOL_CALL_FINISHED id={} businessType={} conversationId={} "
+                            + "tool={} status={} durationMs={} evidenceCount={} "
+                            + "result={} error={}",
+                    toolCallId,
+                    nonBlankOrUnknown(context.businessType()),
+                    nonBlankOrUnknown(context.conversationId()),
+                    toolName,
+                    result.status(),
+                    Math.max(0, durationMs),
+                    Math.max(0, result.evidenceCount()),
+                    singleLine(sanitizedResultJson(result)),
+                    error);
+        }
+        catch (RuntimeException exception) {
+            logToolCallFailureSafely("TOOL_CALL_FINISHED", exception);
+        }
+    }
+
+    private void logToolCallFailureSafely(
+            String event,
+            RuntimeException exception) {
+        try {
+            LOGGER.warn(
+                    "TOOL_CALL_LOG_FAILED event={} error={}",
+                    event,
+                    singleLine(safeRecorderFailureMessage(exception)));
+        }
+        catch (RuntimeException ignored) {
+            // Tool-call logging must never affect execution.
+        }
+    }
+
+    private void warnSafely(
+            String message,
+            RuntimeException exception) {
+        try {
+            LOGGER.warn(
+                    message,
+                    singleLine(safeRecorderFailureMessage(exception)));
+        }
+        catch (RuntimeException ignored) {
+            // Audit and event failures remain best-effort if logging also fails.
         }
     }
 
@@ -429,6 +514,10 @@ public final class ToolCallingModelService {
             return "unknown";
         }
         return sanitizer.sanitizePlainText(message);
+    }
+
+    private String singleLine(String value) {
+        return value.replace("\r", "\\r").replace("\n", "\\n");
     }
 
     private long durationMsSince(long startedNanos) {

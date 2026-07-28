@@ -3,6 +3,11 @@ package com.example.demoscope.biz.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.AppenderBase;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.demoscope.common.llm.OpenAiChatCompletion;
 import com.example.demoscope.common.llm.OpenAiChatCompletionClient;
 import com.example.demoscope.common.llm.OpenAiChatMessage;
@@ -32,7 +37,10 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 class ToolCallingModelServiceTest {
 
@@ -42,6 +50,15 @@ class ToolCallingModelServiceTest {
             ZoneOffset.UTC);
     private static final String LIMIT_MESSAGE =
             "当前无法在限定工具调用轮次内确认答案，请补充组件、业务范围或查询条件。";
+
+    private static final Pattern STARTED_LOG_PATTERN = Pattern.compile(
+            "TOOL_CALL_STARTED id=([0-9a-f-]{36}) businessType=([^ ]+) "
+                    + "conversationId=([^ ]+) tool=([^ ]+) arguments=(.*)");
+    private static final Pattern FINISHED_LOG_PATTERN = Pattern.compile(
+            "TOOL_CALL_FINISHED id=([0-9a-f-]{36}) businessType=([^ ]+) "
+                    + "conversationId=([^ ]+) tool=([^ ]+) status=([^ ]+) "
+                    + "durationMs=([0-9]+) evidenceCount=([0-9]+) "
+                    + "result=(.*) error=(.*)");
 
     @Test
     void executesToolLoopAndReturnsFinalAnswerFromSecondModelCall() {
@@ -656,6 +673,245 @@ class ToolCallingModelServiceTest {
                         .doesNotContain("tool-secret-token"));
     }
 
+    @Test
+    void logsRedactedStartedAndSuccessfulFinishedPair() {
+        String longValue = "x".repeat(200_000);
+        String arguments = "{\"password\":\"argument-password\","
+                + "\"query\":\"HashMap\",\"note\":\"" + longValue + "\"}";
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        arguments))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "logged answer",
+                List.of()));
+        RecordingTool tool = RecordingTool.success(
+                "query_rag_knowledge",
+                ToolCallResult.success(
+                        "query_rag_knowledge",
+                        Map.of(
+                                "apiKey", "result-api-key",
+                                "token", "result-token",
+                                "authorization", "Bearer result-bearer",
+                                "note", "use sk-live-secret"),
+                        2));
+        RecordingRecorder recorder = new RecordingRecorder();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                4);
+
+        try (ToolLogCapture logs = new ToolLogCapture()) {
+            String answer = service.generate(
+                    "system",
+                    "user",
+                    new ToolCallContext(
+                            "must-not-be-logged",
+                            "conversation-1",
+                            "INTERVIEW",
+                            null,
+                            ToolCallEventSink.noop()));
+
+            assertThat(answer).isEqualTo("logged answer");
+            assertThat(tool.seenContext).isNotNull();
+            assertThat(recorder.records).hasSize(1);
+            assertThat(logs.toolCallMessages()).hasSize(2);
+
+            Matcher started = matcher(
+                    STARTED_LOG_PATTERN,
+                    logs.toolCallMessages().get(0));
+            Matcher finished = matcher(
+                    FINISHED_LOG_PATTERN,
+                    logs.toolCallMessages().get(1));
+            assertThat(started.group(1)).isEqualTo(finished.group(1));
+            assertThat(UUID.fromString(started.group(1)))
+                    .isEqualTo(tool.seenContext.toolCallId());
+            assertThat(started.group(2)).isEqualTo("INTERVIEW");
+            assertThat(started.group(3)).isEqualTo("conversation-1");
+            assertThat(started.group(4)).isEqualTo("query_rag_knowledge");
+            assertThat(started.group(5))
+                    .contains("[REDACTED]")
+                    .contains("[TRUNCATED]")
+                    .doesNotContain("argument-password");
+            assertThat(finished.group(2)).isEqualTo("INTERVIEW");
+            assertThat(finished.group(3)).isEqualTo("conversation-1");
+            assertThat(finished.group(4)).isEqualTo("query_rag_knowledge");
+            assertThat(finished.group(5)).isEqualTo("SUCCESS");
+            assertThat(Long.parseLong(finished.group(6))).isNotNegative();
+            assertThat(Integer.parseInt(finished.group(7))).isEqualTo(2);
+            assertThat(finished.group(8))
+                    .contains("[REDACTED]")
+                    .doesNotContain(
+                            "result-api-key",
+                            "result-token",
+                            "result-bearer",
+                            "sk-live-secret");
+            assertThat(finished.group(9)).isEqualTo("none");
+            assertThat(logs.toolCallMessages())
+                    .allSatisfy(message -> assertThat(message)
+                            .doesNotContain("must-not-be-logged", "\r", "\n"));
+        }
+    }
+
+    @Test
+    void logsFailedFinishedPairsForInvalidThrowingAndUnknownTools() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(
+                        new OpenAiToolCall(
+                                "call-1",
+                                "bad_args_tool",
+                                "{\"password\":\"invalid-password\""),
+                        new OpenAiToolCall(
+                                "call-2",
+                                "throwing_tool",
+                                "{\"query\":\"HashMap\"}"),
+                        new OpenAiToolCall(
+                                "call-3",
+                                "unknown_tool",
+                                "{\"token\":\"unknown-token\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "failure answer",
+                List.of()));
+        RecordingRecorder recorder = new RecordingRecorder();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(
+                        RecordingTool.success(
+                                "bad_args_tool",
+                                ToolCallResult.success(
+                                        "bad_args_tool",
+                                        Map.of("unused", true),
+                                        1)),
+                        RecordingTool.throwing(
+                                "throwing_tool",
+                                new IllegalStateException(
+                                        "Authorization: Bearer runtime-secret "
+                                                + "with sk-live-runtime-secret")))),
+                recorder,
+                4);
+
+        try (ToolLogCapture logs = new ToolLogCapture()) {
+            String answer = service.generate(
+                    "system",
+                    "user",
+                    ToolCallContext.unknown());
+
+            assertThat(answer).isEqualTo("failure answer");
+            assertThat(recorder.records)
+                    .extracting(ToolCallRecord::status)
+                    .containsExactly(
+                            ToolCallStatus.FAILED,
+                            ToolCallStatus.FAILED,
+                            ToolCallStatus.FAILED);
+            assertThat(logs.toolCallMessages()).hasSize(6);
+
+            for (int index = 0; index < 3; index++) {
+                Matcher started = matcher(
+                        STARTED_LOG_PATTERN,
+                        logs.toolCallMessages().get(index * 2));
+                Matcher finished = matcher(
+                        FINISHED_LOG_PATTERN,
+                        logs.toolCallMessages().get(index * 2 + 1));
+                assertThat(started.group(1)).isEqualTo(finished.group(1));
+                assertThat(started.group(2)).isEqualTo("UNKNOWN");
+                assertThat(started.group(3)).isEqualTo("UNKNOWN");
+                assertThat(finished.group(2)).isEqualTo("UNKNOWN");
+                assertThat(finished.group(3)).isEqualTo("UNKNOWN");
+                assertThat(finished.group(5)).isEqualTo("FAILED");
+                assertThat(Long.parseLong(finished.group(6))).isNotNegative();
+                assertThat(Integer.parseInt(finished.group(7))).isZero();
+            }
+
+            assertThat(logs.toolCallMessages().get(0))
+                    .contains("[REDACTED]")
+                    .doesNotContain("invalid-password");
+            assertThat(logs.toolCallMessages().get(3))
+                    .contains("[REDACTED]")
+                    .doesNotContain(
+                            "runtime-secret",
+                            "sk-live-runtime-secret");
+            assertThat(logs.toolCallMessages().get(4))
+                    .contains("[REDACTED]")
+                    .doesNotContain("unknown-token");
+            assertThat(logs.toolCallMessages())
+                    .allSatisfy(message -> assertThat(message)
+                            .doesNotContain("\r", "\n"));
+        }
+    }
+
+    @Test
+    void appenderFailureDoesNotInterruptToolLoopRecorderOrEvents() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "answer despite logging failure",
+                List.of()));
+        RecordingTool tool = RecordingTool.success(
+                "query_rag_knowledge",
+                ToolCallResult.success(
+                        "query_rag_knowledge",
+                        Map.of("ok", true),
+                        1));
+        RecordingRecorder recorder = new RecordingRecorder();
+        List<String> events = new ArrayList<>();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                4);
+
+        try (ToolLogCapture logs = new ToolLogCapture()) {
+            ThrowingAppender throwingAppender = new ThrowingAppender(
+                    "Authorization: Bearer appender-secret with sk-live-appender-secret");
+            throwingAppender.start();
+            logs.logger().addAppender(throwingAppender);
+            try {
+                String answer = service.generate(
+                        "system",
+                        "user",
+                        context(events));
+
+                assertThat(answer).isEqualTo("answer despite logging failure");
+                assertThat(tool.seenContext).isNotNull();
+                assertThat(recorder.records).hasSize(1);
+                assertThat(events).hasSize(2);
+                assertThat(events.get(0)).startsWith("started:query_rag_knowledge:");
+                assertThat(events.get(1)).isEqualTo(
+                        "finished:query_rag_knowledge:SUCCESS:1");
+                assertThat(throwingAppender.invocationCount()).isGreaterThanOrEqualTo(2);
+                assertThat(logs.messages())
+                        .filteredOn(message -> message.startsWith(
+                                "TOOL_CALL_LOG_FAILED "))
+                        .hasSize(2)
+                        .allSatisfy(message -> assertThat(message)
+                                .contains("[REDACTED]")
+                                .doesNotContain("appender-secret"));
+                assertThat(logs.messages())
+                        .noneMatch(message -> message.contains("appender-secret"));
+            } finally {
+                logs.logger().detachAppender(throwingAppender);
+                throwingAppender.stop();
+            }
+        }
+    }
+
     private static ToolCallingModelService service(
             FakeModel model,
             FunctionToolRegistry registry,
@@ -713,6 +969,14 @@ class ToolCallingModelServiceTest {
         catch (Exception exception) {
             throw new AssertionError(exception);
         }
+    }
+
+    private static Matcher matcher(Pattern pattern, String message) {
+        Matcher matcher = pattern.matcher(message);
+        assertThat(matcher.matches())
+                .as("log line matches %s", pattern)
+                .isTrue();
+        return matcher;
     }
 
     private static final class FakeModel implements OpenAiChatCompletionClient {
@@ -842,6 +1106,72 @@ class ToolCallingModelServiceTest {
         @Override
         public void record(ToolCallRecord record) {
             throw new IllegalStateException("audit database unavailable");
+        }
+    }
+
+    private static final class ToolLogCapture implements AutoCloseable {
+
+        private final Logger logger =
+                (Logger) LoggerFactory.getLogger(ToolCallingModelService.class);
+        private final Level previousLevel = logger.getLevel();
+        private final boolean previousAdditive = logger.isAdditive();
+        private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+
+        private ToolLogCapture() {
+            logger.setLevel(Level.INFO);
+            logger.setAdditive(false);
+            appender.start();
+            logger.addAppender(appender);
+        }
+
+        Logger logger() {
+            return logger;
+        }
+
+        List<String> messages() {
+            return appender.list.stream()
+                    .map(ILoggingEvent::getFormattedMessage)
+                    .toList();
+        }
+
+        List<String> toolCallMessages() {
+            return messages().stream()
+                    .filter(message -> message.startsWith("TOOL_CALL_STARTED ")
+                            || message.startsWith("TOOL_CALL_FINISHED "))
+                    .toList();
+        }
+
+        @Override
+        public void close() {
+            logger.detachAppender(appender);
+            appender.stop();
+            logger.setLevel(previousLevel);
+            logger.setAdditive(previousAdditive);
+        }
+    }
+
+    private static final class ThrowingAppender
+            extends AppenderBase<ILoggingEvent> {
+
+        private final String message;
+        private int invocationCount;
+
+        private ThrowingAppender(String message) {
+            this.message = message;
+        }
+
+        int invocationCount() {
+            return invocationCount;
+        }
+
+        @Override
+        public void doAppend(ILoggingEvent eventObject) {
+            invocationCount++;
+            throw new IllegalStateException(message);
+        }
+
+        @Override
+        protected void append(ILoggingEvent eventObject) {
         }
     }
 }
