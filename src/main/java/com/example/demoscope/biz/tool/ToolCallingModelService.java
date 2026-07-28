@@ -41,6 +41,7 @@ public final class ToolCallingModelService {
     private static final String EVIDENCE_REQUIRED_REMINDER =
             "当前问题需要一手证据。请先调用 search_component_evidence "
                     + "获取对应组件的官方文档和 Stack Overflow 证据，再回答用户。";
+    private static final String TRUNCATED = "[TRUNCATED]";
 
     private final OpenAiChatCompletionClient model;
     private final FunctionToolRegistry registry;
@@ -395,9 +396,9 @@ public final class ToolCallingModelService {
                     "TOOL_CALL_STARTED id={} businessType={} conversationId={} "
                             + "tool={} arguments={}",
                     toolCallId,
-                    nonBlankOrUnknown(context.businessType()),
-                    nonBlankOrUnknown(context.conversationId()),
-                    toolName,
+                    structuredLogValue(context.businessType()),
+                    structuredLogValue(context.conversationId()),
+                    structuredLogValue(toolName),
                     singleLine(sanitizer.sanitize(rawArgumentsJson)));
         }
         catch (RuntimeException exception) {
@@ -421,9 +422,9 @@ public final class ToolCallingModelService {
                             + "tool={} status={} durationMs={} evidenceCount={} "
                             + "result={} error={}",
                     toolCallId,
-                    nonBlankOrUnknown(context.businessType()),
-                    nonBlankOrUnknown(context.conversationId()),
-                    toolName,
+                    structuredLogValue(context.businessType()),
+                    structuredLogValue(context.conversationId()),
+                    structuredLogValue(toolName),
                     result.status(),
                     Math.max(0, durationMs),
                     Math.max(0, result.evidenceCount()),
@@ -518,6 +519,64 @@ public final class ToolCallingModelService {
 
     private String singleLine(String value) {
         return value.replace("\r", "\\r").replace("\n", "\\n");
+    }
+
+    private String structuredLogValue(String value) {
+        String sanitized =
+                sanitizer.sanitizePlainText(nonBlankOrUnknown(value));
+        if (!requiresStructuredLogQuoting(sanitized)) {
+            return sanitized;
+        }
+        return boundedJsonString(sanitized);
+    }
+
+    private boolean requiresStructuredLogQuoting(String value) {
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            if (Character.isWhitespace(character)
+                    || character == '='
+                    || character == '"'
+                    || character == '\\') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String boundedJsonString(String value) {
+        String encoded = serializeString(value);
+        if (encoded.length() <= SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH) {
+            return encoded;
+        }
+
+        String source = value.endsWith(TRUNCATED)
+                ? value.substring(0, value.length() - TRUNCATED.length())
+                : value;
+        int low = 0;
+        int high = source.length();
+        while (low < high) {
+            int middle = low + (high - low + 1) / 2;
+            String candidate =
+                    serializeString(source.substring(0, middle) + TRUNCATED);
+            if (candidate.length() <= SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH) {
+                low = middle;
+            }
+            else {
+                high = middle - 1;
+            }
+        }
+        return serializeString(source.substring(0, low) + TRUNCATED);
+    }
+
+    private String serializeString(String value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        }
+        catch (JsonProcessingException exception) {
+            throw new IllegalStateException(
+                    "failed to encode tool call log field",
+                    exception);
+        }
     }
 
     private long durationMsSince(long startedNanos) {

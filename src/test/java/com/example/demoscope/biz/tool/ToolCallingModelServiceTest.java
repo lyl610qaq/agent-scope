@@ -14,6 +14,7 @@ import com.example.demoscope.common.llm.OpenAiChatMessage;
 import com.example.demoscope.common.llm.OpenAiToolCall;
 import com.example.demoscope.common.tool.FunctionTool;
 import com.example.demoscope.common.tool.FunctionToolDefinition;
+import com.example.demoscope.common.tool.SensitiveJsonSanitizer;
 import com.example.demoscope.common.tool.ToolCallArguments;
 import com.example.demoscope.common.tool.ToolCallContext;
 import com.example.demoscope.common.tool.ToolCallEventSink;
@@ -51,12 +52,24 @@ class ToolCallingModelServiceTest {
     private static final String LIMIT_MESSAGE =
             "当前无法在限定工具调用轮次内确认答案，请补充组件、业务范围或查询条件。";
 
+    private static final String STRUCTURED_LOG_VALUE_PATTERN =
+            "(?:\"(?:\\\\.|[^\"\\\\])*\"|[^ ]+)";
     private static final Pattern STARTED_LOG_PATTERN = Pattern.compile(
-            "TOOL_CALL_STARTED id=([0-9a-f-]{36}) businessType=([^ ]+) "
-                    + "conversationId=([^ ]+) tool=([^ ]+) arguments=(.*)");
+            "TOOL_CALL_STARTED id=([0-9a-f-]{36}) businessType=("
+                    + STRUCTURED_LOG_VALUE_PATTERN
+                    + ") conversationId=("
+                    + STRUCTURED_LOG_VALUE_PATTERN
+                    + ") tool=("
+                    + STRUCTURED_LOG_VALUE_PATTERN
+                    + ") arguments=(.*)");
     private static final Pattern FINISHED_LOG_PATTERN = Pattern.compile(
-            "TOOL_CALL_FINISHED id=([0-9a-f-]{36}) businessType=([^ ]+) "
-                    + "conversationId=([^ ]+) tool=([^ ]+) status=([^ ]+) "
+            "TOOL_CALL_FINISHED id=([0-9a-f-]{36}) businessType=("
+                    + STRUCTURED_LOG_VALUE_PATTERN
+                    + ") conversationId=("
+                    + STRUCTURED_LOG_VALUE_PATTERN
+                    + ") tool=("
+                    + STRUCTURED_LOG_VALUE_PATTERN
+                    + ") status=([^ ]+) "
                     + "durationMs=([0-9]+) evidenceCount=([0-9]+) "
                     + "result=(.*) error=(.*)");
 
@@ -850,6 +863,90 @@ class ToolCallingModelServiceTest {
     }
 
     @Test
+    void encodesDynamicScalarFieldsWithoutBreakingLogBoundaries() {
+        String businessType =
+                "BUSINESS\r\nTYPE = sk-live-business-secret";
+        String conversationId =
+                "sk-live-conversation-secret "
+                        + "part = value\r\n".repeat(20_000);
+        String toolName =
+                "query\r\ntool = sk-live-tool-secret";
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        toolName,
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "encoded answer",
+                List.of()));
+        RecordingTool tool = RecordingTool.success(
+                toolName,
+                ToolCallResult.success(
+                        toolName,
+                        Map.of("ok", true),
+                        1));
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                new RecordingRecorder(),
+                4);
+
+        try (ToolLogCapture logs = new ToolLogCapture()) {
+            String answer = service.generate(
+                    "system",
+                    "user",
+                    new ToolCallContext(
+                            "user-1",
+                            conversationId,
+                            businessType,
+                            null,
+                            ToolCallEventSink.noop()));
+
+            assertThat(answer).isEqualTo("encoded answer");
+            assertThat(logs.toolCallMessages()).hasSize(2);
+            assertThat(logs.toolCallMessages())
+                    .allSatisfy(message -> assertThat(message)
+                            .doesNotContain(
+                                    "\r",
+                                    "\n",
+                                    "sk-live-business-secret",
+                                    "sk-live-conversation-secret",
+                                    "sk-live-tool-secret"));
+
+            DynamicLogFields started = dynamicLogFields(
+                    logs.toolCallMessages().get(0),
+                    "TOOL_CALL_STARTED",
+                    " arguments=");
+            DynamicLogFields finished = dynamicLogFields(
+                    logs.toolCallMessages().get(1),
+                    "TOOL_CALL_FINISHED",
+                    " status=");
+            assertThat(started.id()).isEqualTo(finished.id());
+            assertThat(started.businessType()).isEqualTo(finished.businessType());
+            assertThat(started.conversationId()).isEqualTo(finished.conversationId());
+            assertThat(started.toolName()).isEqualTo(finished.toolName());
+            assertThat(decodeStructuredLogValue(started.businessType()))
+                    .isEqualTo("BUSINESS\r\nTYPE = [REDACTED]");
+            assertThat(decodeStructuredLogValue(started.conversationId()))
+                    .startsWith("[REDACTED] part = value\r\n")
+                    .endsWith("[TRUNCATED]");
+            assertThat(decodeStructuredLogValue(started.toolName()))
+                    .isEqualTo("query\r\ntool = [REDACTED]");
+            assertThat(started.businessType()).startsWith("\"").endsWith("\"");
+            assertThat(started.conversationId())
+                    .startsWith("\"")
+                    .endsWith("\"")
+                    .hasSizeLessThanOrEqualTo(
+                            SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+            assertThat(started.toolName()).startsWith("\"").endsWith("\"");
+        }
+    }
+
+    @Test
     void appenderFailureDoesNotInterruptToolLoopRecorderOrEvents() {
         FakeModel model = new FakeModel();
         model.enqueueComplete(new OpenAiChatCompletion(
@@ -977,6 +1074,84 @@ class ToolCallingModelServiceTest {
                 .as("log line matches %s", pattern)
                 .isTrue();
         return matcher;
+    }
+
+    private static String decodeStructuredLogValue(String value) {
+        if (!value.startsWith("\"")) {
+            return value;
+        }
+        return readTree(value).asText();
+    }
+
+    private static DynamicLogFields dynamicLogFields(
+            String message,
+            String event,
+            String suffix) {
+        String prefix = event + " id=";
+        assertThat(message).startsWith(prefix);
+        int businessTypeMarker = message.indexOf(" businessType=", prefix.length());
+        assertThat(businessTypeMarker).isGreaterThan(prefix.length());
+        UUID id = UUID.fromString(message.substring(prefix.length(), businessTypeMarker));
+
+        LogField businessType = readLogField(
+                message,
+                businessTypeMarker + " businessType=".length());
+        assertThat(message.startsWith(
+                " conversationId=",
+                businessType.endIndex())).isTrue();
+        LogField conversationId = readLogField(
+                message,
+                businessType.endIndex() + " conversationId=".length());
+        assertThat(message.startsWith(
+                " tool=",
+                conversationId.endIndex())).isTrue();
+        LogField toolName = readLogField(
+                message,
+                conversationId.endIndex() + " tool=".length());
+        assertThat(message.startsWith(
+                suffix,
+                toolName.endIndex())).isTrue();
+        return new DynamicLogFields(
+                id,
+                businessType.value(),
+                conversationId.value(),
+                toolName.value());
+    }
+
+    private static LogField readLogField(String message, int startIndex) {
+        if (message.charAt(startIndex) != '"') {
+            int endIndex = message.indexOf(' ', startIndex);
+            return new LogField(
+                    message.substring(startIndex, endIndex),
+                    endIndex);
+        }
+
+        boolean escaped = false;
+        for (int index = startIndex + 1; index < message.length(); index++) {
+            char character = message.charAt(index);
+            if (escaped) {
+                escaped = false;
+            }
+            else if (character == '\\') {
+                escaped = true;
+            }
+            else if (character == '"') {
+                return new LogField(
+                        message.substring(startIndex, index + 1),
+                        index + 1);
+            }
+        }
+        throw new AssertionError("unterminated structured log value");
+    }
+
+    private record DynamicLogFields(
+            UUID id,
+            String businessType,
+            String conversationId,
+            String toolName) {
+    }
+
+    private record LogField(String value, int endIndex) {
     }
 
     private static final class FakeModel implements OpenAiChatCompletionClient {
