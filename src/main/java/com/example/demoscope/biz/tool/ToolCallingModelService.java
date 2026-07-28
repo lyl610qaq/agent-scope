@@ -392,6 +392,9 @@ public final class ToolCallingModelService {
             ToolCallContext context,
             String rawArgumentsJson) {
         try {
+            if (!LOGGER.isInfoEnabled()) {
+                return;
+            }
             LOGGER.info(
                     "TOOL_CALL_STARTED id={} businessType={} conversationId={} "
                             + "tool={} arguments={}",
@@ -399,7 +402,7 @@ public final class ToolCallingModelService {
                     structuredLogValue(context.businessType()),
                     structuredLogValue(context.conversationId()),
                     structuredLogValue(toolName),
-                    singleLine(sanitizer.sanitize(rawArgumentsJson)));
+                    sanitizedJsonLogValue(rawArgumentsJson));
         }
         catch (RuntimeException exception) {
             logToolCallFailureSafely("TOOL_CALL_STARTED", exception);
@@ -413,10 +416,13 @@ public final class ToolCallingModelService {
             ToolCallResult result,
             long durationMs) {
         try {
+            if (!LOGGER.isInfoEnabled()) {
+                return;
+            }
             String error = result.errorMessage() == null
                     || result.errorMessage().isBlank()
                     ? "none"
-                    : singleLine(sanitizer.sanitizePlainText(result.errorMessage()));
+                    : sanitizedPlainTextLogValue(result.errorMessage());
             LOGGER.info(
                     "TOOL_CALL_FINISHED id={} businessType={} conversationId={} "
                             + "tool={} status={} durationMs={} evidenceCount={} "
@@ -428,7 +434,7 @@ public final class ToolCallingModelService {
                     result.status(),
                     Math.max(0, durationMs),
                     Math.max(0, result.evidenceCount()),
-                    singleLine(sanitizedResultJson(result)),
+                    encodeLogValue(sanitizedResultJson(result), false),
                     error);
         }
         catch (RuntimeException exception) {
@@ -443,7 +449,8 @@ public final class ToolCallingModelService {
             LOGGER.warn(
                     "TOOL_CALL_LOG_FAILED event={} error={}",
                     event,
-                    singleLine(safeRecorderFailureMessage(exception)));
+                    sanitizedPlainTextLogValue(
+                            recorderFailureMessage(exception)));
         }
         catch (RuntimeException ignored) {
             // Tool-call logging must never affect execution.
@@ -456,7 +463,8 @@ public final class ToolCallingModelService {
         try {
             LOGGER.warn(
                     message,
-                    singleLine(safeRecorderFailureMessage(exception)));
+                    sanitizedPlainTextLogValue(
+                            recorderFailureMessage(exception)));
         }
         catch (RuntimeException ignored) {
             // Audit and event failures remain best-effort if logging also fails.
@@ -509,74 +517,136 @@ public final class ToolCallingModelService {
         return "工具调用失败：" + sanitizer.sanitizePlainText(message);
     }
 
-    private String safeRecorderFailureMessage(RuntimeException exception) {
+    private String recorderFailureMessage(RuntimeException exception) {
         String message = exception.getMessage();
         if (message == null || message.isBlank()) {
             return "unknown";
         }
-        return sanitizer.sanitizePlainText(message);
+        return message;
     }
 
-    private String singleLine(String value) {
-        return value.replace("\r", "\\r").replace("\n", "\\n");
+    private String sanitizedJsonLogValue(String value) {
+        return encodeLogValue(sanitizer.sanitize(value), false);
+    }
+
+    private String sanitizedPlainTextLogValue(String value) {
+        return encodeLogValue(sanitizer.sanitizePlainText(value), false);
     }
 
     private String structuredLogValue(String value) {
         String sanitized =
                 sanitizer.sanitizePlainText(nonBlankOrUnknown(value));
-        if (!requiresStructuredLogQuoting(sanitized)) {
-            return sanitized;
-        }
-        return boundedJsonString(sanitized);
+        return encodeLogValue(
+                sanitized,
+                requiresStructuredLogQuoting(sanitized));
     }
 
     private boolean requiresStructuredLogQuoting(String value) {
-        for (int index = 0; index < value.length(); index++) {
-            char character = value.charAt(index);
-            if (Character.isWhitespace(character)
-                    || character == '='
-                    || character == '"'
-                    || character == '\\') {
+        for (int index = 0; index < value.length();) {
+            int codePoint = value.codePointAt(index);
+            if (requiresLogEscape(codePoint)
+                    || Character.isWhitespace(codePoint)
+                    || codePoint == '='
+                    || codePoint == '"'
+                    || codePoint == '\\') {
                 return true;
             }
+            index += Character.charCount(codePoint);
         }
         return false;
     }
 
-    private String boundedJsonString(String value) {
-        String encoded = serializeString(value);
-        if (encoded.length() <= SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH) {
-            return encoded;
+    private String encodeLogValue(String value, boolean quoted) {
+        int encodedLength = quoted ? 2 : 0;
+        for (int index = 0; index < value.length();) {
+            int codePoint = value.codePointAt(index);
+            encodedLength += encodedCodePointLength(codePoint, quoted);
+            index += Character.charCount(codePoint);
         }
 
-        String source = value.endsWith(TRUNCATED)
+        boolean truncated =
+                encodedLength > SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH;
+        String source = truncated && value.endsWith(TRUNCATED)
                 ? value.substring(0, value.length() - TRUNCATED.length())
                 : value;
-        int low = 0;
-        int high = source.length();
-        while (low < high) {
-            int middle = low + (high - low + 1) / 2;
-            String candidate =
-                    serializeString(source.substring(0, middle) + TRUNCATED);
-            if (candidate.length() <= SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH) {
-                low = middle;
-            }
-            else {
-                high = middle - 1;
-            }
+        int contentLimit = SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH
+                - (quoted ? 2 : 0)
+                - (truncated ? TRUNCATED.length() : 0);
+        StringBuilder encoded = new StringBuilder(
+                Math.min(
+                        SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH,
+                        encodedLength));
+        if (quoted) {
+            encoded.append('"');
         }
-        return serializeString(source.substring(0, low) + TRUNCATED);
+        int contentLength = 0;
+        for (int index = 0; index < source.length();) {
+            int codePoint = source.codePointAt(index);
+            int codePointLength = encodedCodePointLength(codePoint, quoted);
+            if (contentLength + codePointLength > contentLimit) {
+                truncated = true;
+                break;
+            }
+            appendEncodedCodePoint(encoded, codePoint, quoted);
+            contentLength += codePointLength;
+            index += Character.charCount(codePoint);
+        }
+        if (truncated) {
+            encoded.append(TRUNCATED);
+        }
+        if (quoted) {
+            encoded.append('"');
+        }
+        return encoded.toString();
     }
 
-    private String serializeString(String value) {
-        try {
-            return objectMapper.writeValueAsString(value);
+    private int encodedCodePointLength(int codePoint, boolean quoted) {
+        if ((quoted && (codePoint == '"' || codePoint == '\\'))
+                || codePoint == '\b'
+                || codePoint == '\t'
+                || codePoint == '\n'
+                || codePoint == '\f'
+                || codePoint == '\r') {
+            return 2;
         }
-        catch (JsonProcessingException exception) {
-            throw new IllegalStateException(
-                    "failed to encode tool call log field",
-                    exception);
+        if (requiresLogEscape(codePoint)) {
+            return 6;
         }
+        return Character.charCount(codePoint);
+    }
+
+    private void appendEncodedCodePoint(
+            StringBuilder encoded,
+            int codePoint,
+            boolean quoted) {
+        if (quoted && (codePoint == '"' || codePoint == '\\')) {
+            encoded.append('\\').appendCodePoint(codePoint);
+            return;
+        }
+        switch (codePoint) {
+            case '\b' -> encoded.append("\\b");
+            case '\t' -> encoded.append("\\t");
+            case '\n' -> encoded.append("\\n");
+            case '\f' -> encoded.append("\\f");
+            case '\r' -> encoded.append("\\r");
+            default -> {
+                if (requiresLogEscape(codePoint)) {
+                    encoded.append("\\u");
+                    String hex = Integer.toHexString(codePoint).toUpperCase();
+                    encoded.append("0".repeat(4 - hex.length())).append(hex);
+                }
+                else {
+                    encoded.appendCodePoint(codePoint);
+                }
+            }
+        }
+    }
+
+    private boolean requiresLogEscape(int codePoint) {
+        return Character.isISOControl(codePoint)
+                || codePoint == 0x0085
+                || codePoint == 0x2028
+                || codePoint == 0x2029;
     }
 
     private long durationMsSince(long startedNanos) {

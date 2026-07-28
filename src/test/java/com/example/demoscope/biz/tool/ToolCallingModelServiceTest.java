@@ -22,6 +22,7 @@ import com.example.demoscope.common.tool.ToolCallRecord;
 import com.example.demoscope.common.tool.ToolCallRecorder;
 import com.example.demoscope.common.tool.ToolCallResult;
 import com.example.demoscope.common.tool.ToolCallStatus;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -51,6 +52,8 @@ class ToolCallingModelServiceTest {
             ZoneOffset.UTC);
     private static final String LIMIT_MESSAGE =
             "当前无法在限定工具调用轮次内确认答案，请补充组件、业务范围或查询条件。";
+    private static final String CONTROL_CHARACTERS =
+            "\u0000\u001b\u0085\u2028\u2029";
 
     private static final String STRUCTURED_LOG_VALUE_PATTERN =
             "(?:\"(?:\\\\.|[^\"\\\\])*\"|[^ ]+)";
@@ -863,14 +866,101 @@ class ToolCallingModelServiceTest {
     }
 
     @Test
+    void encodesControlCharactersAndBoundsEveryLoggedPayload() {
+        String malformedArguments =
+                CONTROL_CHARACTERS
+                        + "\n".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+        String failureMessage =
+                "tool failed " + CONTROL_CHARACTERS
+                        + " Authorization: Bearer runtime-secret";
+        String recorderFailureMessage =
+                "sk-live-recorder-secret " + CONTROL_CHARACTERS
+                        + "\n".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(
+                        new OpenAiToolCall(
+                                "call-1",
+                                "bad_args_tool",
+                                malformedArguments),
+                        new OpenAiToolCall(
+                                "call-2",
+                                "throwing_tool",
+                                "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "safe answer",
+                List.of()));
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(
+                        RecordingTool.success(
+                                "bad_args_tool",
+                                ToolCallResult.success(
+                                        "bad_args_tool",
+                                        Map.of("unused", true),
+                                        1)),
+                        RecordingTool.throwing(
+                                "throwing_tool",
+                                new IllegalStateException(failureMessage)))),
+                new ThrowingRecorder(recorderFailureMessage),
+                4);
+
+        try (ToolLogCapture logs = new ToolLogCapture()) {
+            String answer = service.generate(
+                    "system",
+                    "user",
+                    ToolCallContext.unknown());
+
+            assertThat(answer).isEqualTo("safe answer");
+            assertThat(logs.toolCallMessages()).hasSize(4);
+
+            String arguments = startedArguments(
+                    logs.toolCallMessages().get(0));
+            assertLogPayloadSafeAndBounded(arguments);
+            assertEncodedControlCharacters(arguments);
+            assertThat(arguments.endsWith("[TRUNCATED]")).isTrue();
+
+            FinishedLogPayload finished = finishedLogPayload(
+                    logs.toolCallMessages().get(3));
+            assertLogPayloadSafeAndBounded(finished.result());
+            assertLogPayloadSafeAndBounded(finished.error());
+            assertEncodedControlCharacters(finished.error());
+            assertThat(finished.result()).contains("[REDACTED]");
+            assertThat(finished.error())
+                    .contains("[REDACTED]")
+                    .doesNotContain("runtime-secret");
+
+            List<String> warningPayloads = logs.messages().stream()
+                    .filter(message -> message.startsWith(
+                            "Failed to record tool call audit: "))
+                    .map(message -> message.substring(
+                            "Failed to record tool call audit: ".length()))
+                    .toList();
+            assertThat(warningPayloads).hasSize(2);
+            assertThat(warningPayloads).allSatisfy(payload -> {
+                assertLogPayloadSafeAndBounded(payload);
+                assertEncodedControlCharacters(payload);
+                assertThat(payload)
+                        .contains("[REDACTED]", "[TRUNCATED]")
+                        .doesNotContain("sk-live-recorder-secret");
+            });
+        }
+    }
+
+    @Test
     void encodesDynamicScalarFieldsWithoutBreakingLogBoundaries() {
         String businessType =
-                "BUSINESS\r\nTYPE = sk-live-business-secret";
+                "BUSINESS" + CONTROL_CHARACTERS
+                        + "\r\nTYPE = sk-live-business-secret";
         String conversationId =
                 "sk-live-conversation-secret "
                         + "part = value\r\n".repeat(20_000);
         String toolName =
-                "query\r\ntool = sk-live-tool-secret";
+                "query" + CONTROL_CHARACTERS
+                        + "\r\ntool = sk-live-tool-secret";
         FakeModel model = new FakeModel();
         model.enqueueComplete(new OpenAiChatCompletion(
                 "response-1",
@@ -909,13 +999,13 @@ class ToolCallingModelServiceTest {
             assertThat(answer).isEqualTo("encoded answer");
             assertThat(logs.toolCallMessages()).hasSize(2);
             assertThat(logs.toolCallMessages())
-                    .allSatisfy(message -> assertThat(message)
-                            .doesNotContain(
-                                    "\r",
-                                    "\n",
-                                    "sk-live-business-secret",
-                                    "sk-live-conversation-secret",
-                                    "sk-live-tool-secret"));
+                    .allSatisfy(message -> {
+                        assertLogTextSafe(message);
+                        assertThat(message).doesNotContain(
+                                "sk-live-business-secret",
+                                "sk-live-conversation-secret",
+                                "sk-live-tool-secret");
+                    });
 
             DynamicLogFields started = dynamicLogFields(
                     logs.toolCallMessages().get(0),
@@ -930,12 +1020,16 @@ class ToolCallingModelServiceTest {
             assertThat(started.conversationId()).isEqualTo(finished.conversationId());
             assertThat(started.toolName()).isEqualTo(finished.toolName());
             assertThat(decodeStructuredLogValue(started.businessType()))
-                    .isEqualTo("BUSINESS\r\nTYPE = [REDACTED]");
+                    .isEqualTo(
+                            "BUSINESS" + CONTROL_CHARACTERS
+                                    + "\r\nTYPE = [REDACTED]");
             assertThat(decodeStructuredLogValue(started.conversationId()))
                     .startsWith("[REDACTED] part = value\r\n")
                     .endsWith("[TRUNCATED]");
             assertThat(decodeStructuredLogValue(started.toolName()))
-                    .isEqualTo("query\r\ntool = [REDACTED]");
+                    .isEqualTo(
+                            "query" + CONTROL_CHARACTERS
+                                    + "\r\ntool = [REDACTED]");
             assertThat(started.businessType()).startsWith("\"").endsWith("\"");
             assertThat(started.conversationId())
                     .startsWith("\"")
@@ -943,6 +1037,63 @@ class ToolCallingModelServiceTest {
                     .hasSizeLessThanOrEqualTo(
                             SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
             assertThat(started.toolName()).startsWith("\"").endsWith("\"");
+        }
+    }
+
+    @Test
+    void skipsLogPayloadWorkWhenInfoLoggingIsDisabled() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "answer without info logging",
+                List.of()));
+        RecordingTool tool = RecordingTool.success(
+                "query_rag_knowledge",
+                ToolCallResult.success(
+                        "query_rag_knowledge",
+                        Map.of(
+                                "content",
+                                "x".repeat(
+                                        SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH)),
+                        1));
+        RecordingRecorder recorder = new RecordingRecorder();
+        CountingObjectMapper objectMapper = new CountingObjectMapper();
+        List<String> events = new ArrayList<>();
+        ToolCallingModelService service = new ToolCallingModelService(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                new ToolCallingPromptPolicy(),
+                EvidenceRequirementPolicy.none(),
+                objectMapper,
+                CLOCK,
+                4);
+
+        try (ToolLogCapture logs = new ToolLogCapture(Level.WARN)) {
+            String answer = service.generate(
+                    "system",
+                    "user",
+                    context(events));
+
+            assertThat(answer).isEqualTo("answer without info logging");
+            assertThat(tool.seenContext).isNotNull();
+            assertThat(recorder.records).hasSize(1);
+            assertThat(events).hasSize(2);
+            assertThat(model.completeCalls).hasSize(2);
+            assertThat(logs.toolCallMessages()).isEmpty();
+            assertThat(objectMapper.toolCallResultSerializationCount())
+                    .as("only recorder and model feedback serialize the result")
+                    .isEqualTo(2);
+            assertThat(objectMapper.jsonParseCount())
+                    .as("only execution, recorder and model feedback parse JSON")
+                    .isEqualTo(4);
         }
     }
 
@@ -1068,6 +1219,52 @@ class ToolCallingModelServiceTest {
         }
     }
 
+    private static String startedArguments(String message) {
+        String marker = " arguments=";
+        int startIndex = message.indexOf(marker);
+        assertThat(startIndex).isNotNegative();
+        return message.substring(startIndex + marker.length());
+    }
+
+    private static FinishedLogPayload finishedLogPayload(String message) {
+        String resultMarker = " result=";
+        String errorMarker = " error=";
+        int resultStart = message.indexOf(resultMarker);
+        int errorStart = message.lastIndexOf(errorMarker);
+        assertThat(resultStart).isNotNegative();
+        assertThat(errorStart).isGreaterThan(resultStart);
+        return new FinishedLogPayload(
+                message.substring(
+                        resultStart + resultMarker.length(),
+                        errorStart),
+                message.substring(errorStart + errorMarker.length()));
+    }
+
+    private static void assertEncodedControlCharacters(String value) {
+        assertThat(value).contains(
+                "\\u0000",
+                "\\u001B",
+                "\\u0085",
+                "\\u2028",
+                "\\u2029");
+    }
+
+    private static void assertLogPayloadSafeAndBounded(String value) {
+        assertLogTextSafe(value);
+        assertThat(value.length())
+                .isLessThanOrEqualTo(
+                        SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+    }
+
+    private static void assertLogTextSafe(String value) {
+        boolean safe = value.codePoints().noneMatch(codePoint ->
+                Character.isISOControl(codePoint)
+                        || codePoint == 0x0085
+                        || codePoint == 0x2028
+                        || codePoint == 0x2029);
+        assertThat(safe).as("log text contains no raw control characters").isTrue();
+    }
+
     private static Matcher matcher(Pattern pattern, String message) {
         Matcher matcher = pattern.matcher(message);
         assertThat(matcher.matches())
@@ -1152,6 +1349,39 @@ class ToolCallingModelServiceTest {
     }
 
     private record LogField(String value, int endIndex) {
+    }
+
+    private record FinishedLogPayload(String result, String error) {
+    }
+
+    private static final class CountingObjectMapper extends ObjectMapper {
+
+        private int toolCallResultSerializationCount;
+        private int jsonParseCount;
+
+        int toolCallResultSerializationCount() {
+            return toolCallResultSerializationCount;
+        }
+
+        int jsonParseCount() {
+            return jsonParseCount;
+        }
+
+        @Override
+        public String writeValueAsString(Object value)
+                throws JsonProcessingException {
+            if (value instanceof ToolCallResult) {
+                toolCallResultSerializationCount++;
+            }
+            return super.writeValueAsString(value);
+        }
+
+        @Override
+        public JsonNode readTree(String content)
+                throws JsonProcessingException {
+            jsonParseCount++;
+            return super.readTree(content);
+        }
     }
 
     private static final class FakeModel implements OpenAiChatCompletionClient {
@@ -1278,9 +1508,19 @@ class ToolCallingModelServiceTest {
 
     private static final class ThrowingRecorder implements ToolCallRecorder {
 
+        private final String message;
+
+        private ThrowingRecorder() {
+            this("audit database unavailable");
+        }
+
+        private ThrowingRecorder(String message) {
+            this.message = message;
+        }
+
         @Override
         public void record(ToolCallRecord record) {
-            throw new IllegalStateException("audit database unavailable");
+            throw new IllegalStateException(message);
         }
     }
 
@@ -1293,7 +1533,11 @@ class ToolCallingModelServiceTest {
         private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
 
         private ToolLogCapture() {
-            logger.setLevel(Level.INFO);
+            this(Level.INFO);
+        }
+
+        private ToolLogCapture(Level level) {
+            logger.setLevel(level);
             logger.setAdditive(false);
             appender.start();
             logger.addAppender(appender);
