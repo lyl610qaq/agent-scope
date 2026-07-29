@@ -1,6 +1,7 @@
 package com.example.demoscope.common.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -49,7 +50,7 @@ class SensitiveJsonSanitizerTest {
     }
 
     @Test
-    void conservativelySanitizesMalformedBodies() {
+    void failsClosedForShortMalformedBodies() {
         SensitiveJsonSanitizer sanitizer = new SensitiveJsonSanitizer(
                 OBJECT_MAPPER,
                 200_000);
@@ -58,9 +59,69 @@ class SensitiveJsonSanitizerTest {
                 "gateway Authorization: Bearer bearer-secret, token=token-secret {");
 
         assertThat(sanitized)
-                .contains("[REDACTED]")
+                .isEqualTo("[TRUNCATED]")
                 .doesNotContain("bearer-secret")
                 .doesNotContain("token-secret");
+    }
+
+    @Test
+    void failsClosedForJsonWithTrailingContent() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "{} password=hunter2 "
+                + "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+
+        String sanitized = sanitizer.sanitize(input);
+
+        assertThat(sanitized)
+                .isEqualTo("[TRUNCATED]")
+                .doesNotContain("hunter2");
+    }
+
+    @Test
+    void failsClosedForSecondRootToken() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+
+        String sanitized = sanitizer.sanitize(
+                "{\"safe\":true} {\"password\":\"hunter2\"}");
+
+        assertThat(sanitized)
+                .isEqualTo("[TRUNCATED]")
+                .doesNotContain("hunter2");
+    }
+
+    @Test
+    void failsClosedForDuplicateJsonKeys() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = """
+                {"password":"hunter2","password":"safe"}
+                """.strip();
+
+        String sanitized = sanitizer.sanitize(input);
+
+        assertThat(sanitized)
+                .isEqualTo("[TRUNCATED]")
+                .doesNotContain("hunter2");
+    }
+
+    @Test
+    void failsClosedForShortMalformedNestedSensitiveJson() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "{\"payload\":\"{\\\"password\\\":\\\"hunter2\\\","
+                + "\\\"token\\\":\\\"token-secret\\\","
+                + "\\\"note\\\":\\\"sk-live-secret\\\"}\"";
+
+        String sanitized = sanitizer.sanitize(input);
+
+        assertThat(sanitized)
+                .isEqualTo("[TRUNCATED]")
+                .doesNotContain(
+                        "hunter2",
+                        "token-secret",
+                        "sk-live-secret");
     }
 
     @Test
@@ -78,6 +139,21 @@ class SensitiveJsonSanitizerTest {
                 .hasSizeLessThanOrEqualTo(64)
                 .endsWith("[TRUNCATED]")
                 .doesNotContain(tailSecret);
+    }
+
+    @Test
+    void serializesValidatedSafeJsonInsteadOfReturningOriginalText() {
+        SensitiveJsonSanitizer sanitizer = new SensitiveJsonSanitizer(
+                OBJECT_MAPPER,
+                200_000);
+        String input = """
+                {
+                  "safe": "value"
+                }
+                """;
+
+        assertThat(sanitizer.sanitize(input))
+                .isEqualTo("{\"safe\":\"value\"}");
     }
 
     @Test
@@ -209,5 +285,106 @@ class SensitiveJsonSanitizerTest {
                         "hunter2",
                         "token-secret",
                         "sk-live-secret");
+    }
+
+    @Test
+    void sanitizesLongUnclosedDoubleQuotedAssignmentWithoutThrowing() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "password=\"prefix TOPSECRET "
+                + "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+
+        String sanitized = assertDoesNotThrow(
+                () -> sanitizer.sanitizePlainText(input));
+
+        assertBoundedAndRedacted(sanitized, "prefix", "TOPSECRET");
+    }
+
+    @Test
+    void sanitizesLongEscapedUnclosedDoubleQuotedAssignmentWithoutThrowing() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "password=\\\"prefix TOPSECRET "
+                + "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+
+        String sanitized = assertDoesNotThrow(
+                () -> sanitizer.sanitizePlainText(input));
+
+        assertBoundedAndRedacted(sanitized, "prefix", "TOPSECRET");
+    }
+
+    @Test
+    void sanitizesLongUnclosedSingleQuotedAssignmentWithoutThrowing() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "token='prefix TOPSECRET "
+                + "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+
+        String sanitized = assertDoesNotThrow(
+                () -> sanitizer.sanitizePlainText(input));
+
+        assertBoundedAndRedacted(sanitized, "prefix", "TOPSECRET");
+    }
+
+    @Test
+    void sanitizesLongAuthorizationCredentialWithoutThrowing() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "Authorization: Bearer TOPSECRET"
+                + "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+
+        String sanitized = assertDoesNotThrow(
+                () -> sanitizer.sanitizePlainText(input));
+
+        assertBoundedAndRedacted(sanitized, "Bearer", "TOPSECRET");
+    }
+
+    @Test
+    void sanitizesLongBareSkCredentialWithoutThrowing() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "use sk-live-"
+                + "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+
+        String sanitized = assertDoesNotThrow(
+                () -> sanitizer.sanitizePlainText(input));
+
+        assertBoundedAndRedacted(sanitized, "sk-live-");
+    }
+
+    @Test
+    void sanitizesLongSensitiveTextNodesInValidJsonWithoutThrowing()
+            throws Exception {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        var input = OBJECT_MAPPER.createArrayNode()
+                .add("password=\"prefix TOPSECRET "
+                        + "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH))
+                .add("token='prefix TOPSECRET "
+                        + "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH))
+                .add("Authorization: Bearer TOPSECRET"
+                        + "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH))
+                .add("use sk-live-"
+                        + "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH));
+
+        String sanitized = assertDoesNotThrow(
+                () -> sanitizer.sanitize(OBJECT_MAPPER.writeValueAsString(input)));
+
+        assertBoundedAndRedacted(
+                sanitized,
+                "prefix",
+                "TOPSECRET",
+                "Bearer",
+                "sk-live-");
+    }
+
+    private static void assertBoundedAndRedacted(
+            String value,
+            String... sensitiveValues) {
+        assertThat(value)
+                .hasSizeLessThanOrEqualTo(
+                        SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH)
+                .contains("[REDACTED]")
+                .doesNotContain(sensitiveValues);
     }
 }

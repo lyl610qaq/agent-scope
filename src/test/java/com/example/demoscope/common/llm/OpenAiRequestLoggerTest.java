@@ -207,6 +207,40 @@ class OpenAiRequestLoggerTest {
         }
     }
 
+    @Test
+    void longUnclosedSensitiveValueDoesNotEscapeOrLeakThroughLogging() {
+        Logger logger = (Logger) LoggerFactory.getLogger(OpenAiRequestLogger.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            OpenAiRequestLogger requestLogger = new OpenAiRequestLogger();
+            String requestBody =
+                    "{\"messages\":[{\"content\":\"password=\\\"prefix TOPSECRET "
+                            + "x".repeat(200_000)
+                            + "\"}]}";
+
+            assertDoesNotThrow(() -> requestLogger.logModelRequest(
+                    "test-api-key",
+                    "https://example.invalid/v1/chat/completions",
+                    "model",
+                    false,
+                    0,
+                    requestBody));
+
+            String message = appender.list.stream()
+                    .filter(event -> event.getLevel() == Level.INFO)
+                    .findFirst()
+                    .orElseThrow()
+                    .getFormattedMessage();
+            assertTrue(message.contains("[REDACTED]"));
+            assertFalse(message.contains("TOPSECRET"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
     private static final class ThrowingAppender
             extends AppenderBase<ILoggingEvent> {
 

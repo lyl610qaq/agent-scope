@@ -1,6 +1,6 @@
 package com.example.demoscope.common.tool;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -10,11 +10,8 @@ import java.io.IOException;
 import java.io.Writer;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public final class SensitiveJsonSanitizer {
 
@@ -22,6 +19,7 @@ public final class SensitiveJsonSanitizer {
 
     private static final String REDACTED = "[REDACTED]";
     private static final String TRUNCATED = "[TRUNCATED]";
+    private static final int MAX_NORMALIZED_KEY_LENGTH = 32;
     private static final Set<String> SENSITIVE_KEYS = Set.of(
             "authorization",
             "proxyauthorization",
@@ -40,29 +38,15 @@ public final class SensitiveJsonSanitizer {
             "jdbcpassword",
             "cookie",
             "setcookie");
-    private static final String SENSITIVE_KEY_PATTERN =
-            "authorization|proxy[-_]?authorization|api[-_]?key|x[-_]?api[-_]?key|"
-                    + "x[-_]?auth[-_]?token|password|passwd|"
-                    + "access[-_]?token|refresh[-_]?token|token|secret|client[-_]?secret|"
-                    + "database[-_]?password|db[-_]?password|jdbc[-_]?password|"
-                    + "cookie|set[-_]?cookie";
-    private static final String AUTH_SCHEME_PATTERN =
-            "(?:Bearer|Basic|Digest|Token|ApiKey)\\s+[^\\s,;\"'\\}\\]]+";
-    private static final Pattern KEY_VALUE_PATTERN = Pattern.compile(
-            "(?i)(\"?(?:"
-                    + SENSITIVE_KEY_PATTERN
-                    + ")\"?\\s*[:=]\\s*)"
-                    + "(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|"
-                    + AUTH_SCHEME_PATTERN
-                    + "|"
-                    + "[^\\s,;\\}\\]]+)");
-    private static final Pattern AUTH_CREDENTIAL_PATTERN = Pattern.compile(
-            "(?i)\\b(" + AUTH_SCHEME_PATTERN + ")");
-    private static final Pattern BARE_SK_CREDENTIAL_PATTERN = Pattern.compile(
-            "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_-])");
-    private static final Pattern AUTHORIZATION_ASSIGNMENT_PATTERN = Pattern.compile(
-            "(?i)(\\b(?:proxy[-_]?authorization|authorization)\\b\\s*[:=]\\s*)"
-                    + "[^\\r\\n]*");
+    private static final Set<String> AUTHORIZATION_KEYS = Set.of(
+            "authorization",
+            "proxyauthorization");
+    private static final List<String> AUTH_SCHEMES = List.of(
+            "Bearer",
+            "Basic",
+            "Digest",
+            "Token",
+            "ApiKey");
 
     private final ObjectMapper objectMapper;
     private final int maxLength;
@@ -85,33 +69,26 @@ public final class SensitiveJsonSanitizer {
     public String sanitize(String value) {
         String nonNullValue = Objects.requireNonNull(value, "value");
         JsonNode root;
-        try {
-            root = objectMapper.readTree(nonNullValue);
+        try (JsonParser parser = objectMapper.getFactory().createParser(nonNullValue)) {
+            parser.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+            root = objectMapper.readTree(parser);
+            if (root == null || parser.nextToken() != null) {
+                return TRUNCATED;
+            }
         }
-        catch (JsonProcessingException exception) {
-            return nonNullValue.length() > maxLength
-                    ? TRUNCATED
-                    : sanitizePlainText(nonNullValue);
-        }
-        if (root == null) {
-            return nonNullValue.length() > maxLength
-                    ? TRUNCATED
-                    : nonNullValue;
+        catch (IOException | RuntimeException exception) {
+            return TRUNCATED;
         }
 
-        Change change = new Change();
-        JsonNode sanitized = sanitizeNode(root, change);
-        if (!change.changed) {
-            return truncate(nonNullValue);
-        }
+        JsonNode sanitized = sanitizeNode(root);
         return serializeBounded(sanitized);
     }
 
     public String sanitizePlainText(String value) {
-        return truncate(sanitizeText(truncate(Objects.requireNonNull(value, "value"))));
+        return sanitizeText(Objects.requireNonNull(value, "value"));
     }
 
-    private JsonNode sanitizeNode(JsonNode node, Change change) {
+    private JsonNode sanitizeNode(JsonNode node) {
         if (node.isObject()) {
             ObjectNode object = (ObjectNode) node;
             List<String> fieldNames = new ArrayList<>();
@@ -120,10 +97,9 @@ public final class SensitiveJsonSanitizer {
                 JsonNode child = object.get(fieldName);
                 if (isSensitiveKey(fieldName)) {
                     object.set(fieldName, TextNode.valueOf(REDACTED));
-                    change.changed = true;
                 }
                 else {
-                    object.set(fieldName, sanitizeNode(child, change));
+                    object.set(fieldName, sanitizeNode(child));
                 }
             }
             return object;
@@ -131,14 +107,13 @@ public final class SensitiveJsonSanitizer {
         if (node.isArray()) {
             ArrayNode array = (ArrayNode) node;
             for (int index = 0; index < array.size(); index++) {
-                array.set(index, sanitizeNode(array.get(index), change));
+                array.set(index, sanitizeNode(array.get(index)));
             }
             return array;
         }
         if (node.isTextual()) {
             String sanitized = sanitizeText(node.textValue());
             if (!sanitized.equals(node.textValue())) {
-                change.changed = true;
                 return TextNode.valueOf(sanitized);
             }
         }
@@ -146,32 +121,320 @@ public final class SensitiveJsonSanitizer {
     }
 
     private boolean isSensitiveKey(String key) {
-        String normalized = key.toLowerCase(Locale.ROOT)
-                .replaceAll("[^a-z0-9]", "");
-        return SENSITIVE_KEYS.contains(normalized);
+        return SENSITIVE_KEYS.contains(normalizeKey(key, 0, key.length()));
     }
 
     private String sanitizeText(String value) {
-        String authorizationSanitized = AUTHORIZATION_ASSIGNMENT_PATTERN.matcher(value)
-                .replaceAll(match -> Matcher.quoteReplacement(
-                        match.group(1) + "\"" + REDACTED + "\""));
-        String keySanitized = replaceSensitiveAssignments(authorizationSanitized);
-        String authCredentialSanitized = AUTH_CREDENTIAL_PATTERN.matcher(keySanitized)
-                .replaceAll(Matcher.quoteReplacement(REDACTED));
-        return BARE_SK_CREDENTIAL_PATTERN.matcher(authCredentialSanitized)
-                .replaceAll(Matcher.quoteReplacement(REDACTED));
+        String bounded = truncate(value);
+        StringBuilder sanitized = null;
+        int copyFrom = 0;
+        int index = 0;
+        while (index < bounded.length()) {
+            SensitiveAssignment assignment =
+                    sensitiveAssignmentAt(bounded, index);
+            if (assignment != null) {
+                sanitized = outputBuffer(sanitized, bounded.length());
+                sanitized.append(bounded, copyFrom, assignment.valueStart());
+                sanitized.append('"').append(REDACTED).append('"');
+                copyFrom = assignment.valueEnd();
+                index = Math.max(assignment.valueEnd(), index + 1);
+                continue;
+            }
+
+            int credentialEnd = authorizationCredentialEndAt(bounded, index);
+            if (credentialEnd >= 0) {
+                sanitized = outputBuffer(sanitized, bounded.length());
+                sanitized.append(bounded, copyFrom, index).append(REDACTED);
+                copyFrom = credentialEnd;
+                index = credentialEnd;
+                continue;
+            }
+
+            int skCredentialEnd = bareSkCredentialEndAt(bounded, index);
+            if (skCredentialEnd >= 0) {
+                sanitized = outputBuffer(sanitized, bounded.length());
+                sanitized.append(bounded, copyFrom, index).append(REDACTED);
+                copyFrom = skCredentialEnd;
+                index = skCredentialEnd;
+                continue;
+            }
+            index++;
+        }
+        if (sanitized == null) {
+            return bounded;
+        }
+        sanitized.append(bounded, copyFrom, bounded.length());
+        return truncate(sanitized.toString());
     }
 
-    private String replaceSensitiveAssignments(String value) {
-        Matcher matcher = KEY_VALUE_PATTERN.matcher(value);
-        StringBuffer sanitized = new StringBuffer();
-        while (matcher.find()) {
-            matcher.appendReplacement(
-                    sanitized,
-                    Matcher.quoteReplacement(matcher.group(1) + "\"" + REDACTED + "\""));
+    private StringBuilder outputBuffer(StringBuilder output, int inputLength) {
+        return output != null
+                ? output
+                : new StringBuilder(Math.min(maxLength, inputLength));
+    }
+
+    private SensitiveAssignment sensitiveAssignmentAt(
+            String value,
+            int start) {
+        if (!isKeyBoundary(value, start)) {
+            return null;
         }
-        matcher.appendTail(sanitized);
-        return sanitized.toString();
+
+        int cursor = start;
+        char quote = 0;
+        boolean escapedQuote = false;
+        if (cursor + 1 < value.length()
+                && value.charAt(cursor) == '\\'
+                && isQuote(value.charAt(cursor + 1))) {
+            escapedQuote = true;
+            quote = value.charAt(cursor + 1);
+            cursor += 2;
+        }
+        else if (isQuote(value.charAt(cursor))) {
+            quote = value.charAt(cursor);
+            cursor++;
+        }
+
+        int keyStart = cursor;
+        while (cursor < value.length()
+                && isKeyCharacter(value.charAt(cursor))
+                && cursor - keyStart <= 64) {
+            cursor++;
+        }
+        if (cursor == keyStart || cursor - keyStart > 64) {
+            return null;
+        }
+        String normalizedKey = normalizeKey(value, keyStart, cursor);
+        if (!SENSITIVE_KEYS.contains(normalizedKey)) {
+            return null;
+        }
+
+        if (quote != 0) {
+            if (escapedQuote) {
+                if (cursor + 1 >= value.length()
+                        || value.charAt(cursor) != '\\'
+                        || value.charAt(cursor + 1) != quote) {
+                    return null;
+                }
+                cursor += 2;
+            }
+            else {
+                if (cursor >= value.length()
+                        || value.charAt(cursor) != quote) {
+                    return null;
+                }
+                cursor++;
+            }
+        }
+        while (cursor < value.length()
+                && Character.isWhitespace(value.charAt(cursor))) {
+            cursor++;
+        }
+        if (cursor >= value.length()
+                || (value.charAt(cursor) != ':'
+                && value.charAt(cursor) != '=')) {
+            return null;
+        }
+        cursor++;
+        while (cursor < value.length()
+                && Character.isWhitespace(value.charAt(cursor))) {
+            cursor++;
+        }
+
+        int valueEnd = sensitiveValueEnd(
+                value,
+                cursor,
+                AUTHORIZATION_KEYS.contains(normalizedKey));
+        return new SensitiveAssignment(cursor, valueEnd);
+    }
+
+    private int sensitiveValueEnd(
+            String value,
+            int start,
+            boolean authorization) {
+        if (authorization) {
+            int cursor = start;
+            while (cursor < value.length()
+                    && value.charAt(cursor) != '\r'
+                    && value.charAt(cursor) != '\n') {
+                cursor++;
+            }
+            return cursor;
+        }
+        if (start >= value.length()) {
+            return start;
+        }
+
+        char first = value.charAt(start);
+        if (isQuote(first)) {
+            return quotedValueEnd(value, start + 1, first);
+        }
+        if (first == '\\'
+                && start + 1 < value.length()
+                && isQuote(value.charAt(start + 1))) {
+            return escapedQuotedValueEnd(value, start + 2);
+        }
+
+        int credentialEnd = authorizationCredentialEndAt(value, start);
+        if (credentialEnd >= 0) {
+            return credentialEnd;
+        }
+
+        int cursor = start;
+        while (cursor < value.length()
+                && !isAssignmentValueDelimiter(value.charAt(cursor))) {
+            cursor++;
+        }
+        return cursor;
+    }
+
+    private int quotedValueEnd(String value, int start, char quote) {
+        boolean escaped = false;
+        for (int cursor = start; cursor < value.length(); cursor++) {
+            char current = value.charAt(cursor);
+            if (escaped) {
+                escaped = false;
+            }
+            else if (current == '\\') {
+                escaped = true;
+            }
+            else if (current == quote) {
+                return cursor + 1;
+            }
+        }
+        return value.length();
+    }
+
+    private int escapedQuotedValueEnd(String value, int start) {
+        int cursor = start;
+        while (cursor < value.length()
+                && value.charAt(cursor) != '\r'
+                && value.charAt(cursor) != '\n'
+                && value.charAt(cursor) != ','
+                && value.charAt(cursor) != ';'
+                && value.charAt(cursor) != '}'
+                && value.charAt(cursor) != ']') {
+            cursor++;
+        }
+        return cursor;
+    }
+
+    private int authorizationCredentialEndAt(String value, int start) {
+        if (!isCredentialBoundary(value, start)) {
+            return -1;
+        }
+        for (String scheme : AUTH_SCHEMES) {
+            if (!value.regionMatches(
+                    true,
+                    start,
+                    scheme,
+                    0,
+                    scheme.length())) {
+                continue;
+            }
+            int cursor = start + scheme.length();
+            if (cursor >= value.length()
+                    || !Character.isWhitespace(value.charAt(cursor))) {
+                continue;
+            }
+            while (cursor < value.length()
+                    && Character.isWhitespace(value.charAt(cursor))) {
+                cursor++;
+            }
+            int credentialStart = cursor;
+            while (cursor < value.length()
+                    && !isAuthorizationCredentialDelimiter(
+                    value.charAt(cursor))) {
+                cursor++;
+            }
+            if (cursor > credentialStart) {
+                return cursor;
+            }
+        }
+        return -1;
+    }
+
+    private int bareSkCredentialEndAt(String value, int start) {
+        if (!isCredentialBoundary(value, start)
+                || start + 3 > value.length()
+                || value.charAt(start) != 's'
+                || value.charAt(start + 1) != 'k'
+                || value.charAt(start + 2) != '-') {
+            return -1;
+        }
+        int cursor = start + 3;
+        while (cursor < value.length()
+                && isCredentialCharacter(value.charAt(cursor))) {
+            cursor++;
+        }
+        return cursor - (start + 3) >= 6 ? cursor : -1;
+    }
+
+    private boolean isKeyBoundary(String value, int index) {
+        return index == 0 || !isKeyCharacter(value.charAt(index - 1));
+    }
+
+    private boolean isCredentialBoundary(String value, int index) {
+        return index == 0 || !isCredentialCharacter(value.charAt(index - 1));
+    }
+
+    private boolean isKeyCharacter(char value) {
+        return value >= 'a' && value <= 'z'
+                || value >= 'A' && value <= 'Z'
+                || value >= '0' && value <= '9'
+                || value == '_'
+                || value == '-';
+    }
+
+    private boolean isCredentialCharacter(char value) {
+        return isKeyCharacter(value);
+    }
+
+    private boolean isQuote(char value) {
+        return value == '"' || value == '\'';
+    }
+
+    private boolean isAssignmentValueDelimiter(char value) {
+        return Character.isWhitespace(value)
+                || value == ','
+                || value == ';'
+                || value == '}'
+                || value == ']';
+    }
+
+    private boolean isAuthorizationCredentialDelimiter(char value) {
+        return Character.isWhitespace(value)
+                || value == ','
+                || value == ';'
+                || value == '"'
+                || value == '\''
+                || value == '}'
+                || value == ']';
+    }
+
+    private String normalizeKey(String value, int start, int end) {
+        StringBuilder normalized = new StringBuilder(
+                Math.min(MAX_NORMALIZED_KEY_LENGTH, end - start));
+        for (int index = start; index < end; index++) {
+            char current = value.charAt(index);
+            boolean normalizedCharacter =
+                    current >= 'A' && current <= 'Z'
+                            || current >= 'a' && current <= 'z'
+                            || current >= '0' && current <= '9';
+            if (!normalizedCharacter) {
+                continue;
+            }
+            if (normalized.length() == MAX_NORMALIZED_KEY_LENGTH) {
+                return "";
+            }
+            if (current >= 'A' && current <= 'Z') {
+                normalized.append((char) (current + ('a' - 'A')));
+            }
+            else {
+                normalized.append(current);
+            }
+        }
+        return normalized.toString();
     }
 
     private String serializeBounded(JsonNode value) {
@@ -190,6 +453,9 @@ public final class SensitiveJsonSanitizer {
             return value;
         }
         return value.substring(0, maxLength - TRUNCATED.length()) + TRUNCATED;
+    }
+
+    private record SensitiveAssignment(int valueStart, int valueEnd) {
     }
 
     private static final class BoundedWriter extends Writer {
@@ -261,8 +527,4 @@ public final class SensitiveJsonSanitizer {
         }
     }
 
-    private static final class Change {
-
-        private boolean changed;
-    }
 }
