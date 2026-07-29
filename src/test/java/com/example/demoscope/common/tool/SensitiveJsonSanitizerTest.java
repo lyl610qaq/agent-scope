@@ -162,4 +162,52 @@ class SensitiveJsonSanitizerTest {
 
         assertThat(sanitizer.sanitize(safe)).isEqualTo(safe);
     }
+
+    @Test
+    void sanitizesValidJsonBeforeBoundingSerializedOutput() throws Exception {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String nestedJson = """
+                {"password":"hunter2","token":"token-secret","note":"use sk-live-secret"}
+                """.strip();
+        var inputNode = OBJECT_MAPPER.createObjectNode();
+        inputNode.put("payload", nestedJson);
+        inputNode.put(
+                "padding",
+                "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH));
+        String input = OBJECT_MAPPER.writeValueAsString(inputNode);
+
+        String sanitized = sanitizer.sanitize(input);
+
+        assertThat(input.length())
+                .isGreaterThan(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+        assertThat(sanitized)
+                .hasSizeLessThanOrEqualTo(
+                        SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH)
+                .endsWith("[TRUNCATED]")
+                .contains("[REDACTED]")
+                .doesNotContain(
+                        "hunter2",
+                        "token-secret",
+                        "sk-live-secret");
+    }
+
+    @Test
+    void failsClosedForUnparseableInputOverTheLengthLimit() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "{\"payload\":\"{\\\"password\\\":\\\"hunter2\\\","
+                + "\\\"token\\\":\\\"token-secret\\\","
+                + "\\\"note\\\":\\\"sk-live-secret\\\"}\""
+                + "x".repeat(SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+
+        String sanitized = sanitizer.sanitize(input);
+
+        assertThat(sanitized)
+                .isEqualTo("[TRUNCATED]")
+                .doesNotContain(
+                        "hunter2",
+                        "token-secret",
+                        "sk-live-secret");
+    }
 }

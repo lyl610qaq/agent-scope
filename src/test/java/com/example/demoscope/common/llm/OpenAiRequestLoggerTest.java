@@ -4,13 +4,20 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
 class OpenAiRequestLoggerTest {
+
+    private static final String UNSAFE_MODEL_NAME =
+            "model name=sk-live-model-secret\r\nforged=true"
+                    + "\u0000\u001b\u0085\u2028\u2029"
+                    + "x".repeat(2_000);
 
     @Test
     void requestPreviewLabelsPurposeTransportAndActualBody() {
@@ -104,6 +111,70 @@ class OpenAiRequestLoggerTest {
     }
 
     @Test
+    void requestPreviewEncodesUnsafeModelNameAsBoundedSingleLineField() {
+        OpenAiRequestLogger requestLogger = new OpenAiRequestLogger();
+
+        String preview = requestLogger.buildRequestPreview(
+                ModelCallPurpose.CHAT_RESPONSE,
+                "test-api-key",
+                "https://example.invalid/v1/chat/completions",
+                UNSAFE_MODEL_NAME,
+                false,
+                0,
+                "{\"messages\":[{\"content\":\"safe\"}]}");
+        String header = preview.lines().findFirst().orElseThrow();
+
+        assertTrue(header.startsWith(
+                "MODEL_REQUEST purpose=CHAT_RESPONSE transport=HTTP "
+                        + "stream=false model=\""));
+        assertTrue(header.endsWith("\" tools=0"));
+        assertTrue(header.contains("[REDACTED]"));
+        assertTrue(header.contains("[TRUNCATED]"));
+        assertTrue(header.contains(
+                "\\r\\nforged=true\\u0000\\u001B\\u0085\\u2028\\u2029"));
+        assertFalse(header.contains("sk-live-model-secret"));
+        assertSafeBoundedLogLine(header);
+    }
+
+    @Test
+    void failureWarningEncodesUnsafeModelNameAsBoundedSingleLineField() {
+        Logger logger = (Logger) LoggerFactory.getLogger(OpenAiRequestLogger.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            OpenAiRequestLogger requestLogger = new OpenAiRequestLogger();
+
+            requestLogger.logModelRequest(
+                    "test-api-key",
+                    "https://example.invalid/v1/chat/completions",
+                    UNSAFE_MODEL_NAME,
+                    false,
+                    0,
+                    null);
+
+            String warning = appender.list.stream()
+                    .filter(event -> event.getLevel() == Level.WARN)
+                    .findFirst()
+                    .orElseThrow()
+                    .getFormattedMessage();
+            assertTrue(warning.startsWith(
+                    "MODEL_REQUEST_LOG_FAILED purpose=UNSPECIFIED "
+                            + "stream=false model=\""));
+            assertTrue(warning.endsWith("\""));
+            assertTrue(warning.contains("[REDACTED]"));
+            assertTrue(warning.contains("[TRUNCATED]"));
+            assertTrue(warning.contains(
+                    "\\r\\nforged=true\\u0000\\u001B\\u0085\\u2028\\u2029"));
+            assertFalse(warning.contains("sk-live-model-secret"));
+            assertSafeBoundedLogLine(warning);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
     void loggingFailureDoesNotEscape() {
         OpenAiRequestLogger requestLogger = new OpenAiRequestLogger();
 
@@ -147,5 +218,14 @@ class OpenAiRequestLoggerTest {
         @Override
         protected void append(ILoggingEvent eventObject) {
         }
+    }
+
+    private static void assertSafeBoundedLogLine(String value) {
+        assertTrue(value.length() <= 1_200);
+        assertTrue(value.codePoints().noneMatch(codePoint ->
+                Character.isISOControl(codePoint)
+                        || codePoint == 0x0085
+                        || codePoint == 0x2028
+                        || codePoint == 0x2029));
     }
 }

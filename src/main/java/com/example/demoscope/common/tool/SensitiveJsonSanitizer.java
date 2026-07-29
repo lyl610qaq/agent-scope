@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import java.io.IOException;
+import java.io.Writer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -82,24 +84,27 @@ public final class SensitiveJsonSanitizer {
 
     public String sanitize(String value) {
         String nonNullValue = Objects.requireNonNull(value, "value");
-        String bounded = truncate(nonNullValue);
         JsonNode root;
         try {
-            root = objectMapper.readTree(bounded);
+            root = objectMapper.readTree(nonNullValue);
         }
         catch (JsonProcessingException exception) {
-            return sanitizePlainText(bounded);
+            return nonNullValue.length() > maxLength
+                    ? TRUNCATED
+                    : sanitizePlainText(nonNullValue);
         }
         if (root == null) {
-            return bounded;
+            return nonNullValue.length() > maxLength
+                    ? TRUNCATED
+                    : nonNullValue;
         }
 
         Change change = new Change();
-        JsonNode sanitized = sanitizeNode(root.deepCopy(), change);
+        JsonNode sanitized = sanitizeNode(root, change);
         if (!change.changed) {
-            return bounded;
+            return truncate(nonNullValue);
         }
-        return truncate(sanitized.toString());
+        return serializeBounded(sanitized);
     }
 
     public String sanitizePlainText(String value) {
@@ -169,11 +174,91 @@ public final class SensitiveJsonSanitizer {
         return sanitized.toString();
     }
 
+    private String serializeBounded(JsonNode value) {
+        BoundedWriter writer = new BoundedWriter(maxLength);
+        try {
+            objectMapper.writeValue(writer, value);
+            return writer.value();
+        }
+        catch (IOException | RuntimeException exception) {
+            return TRUNCATED;
+        }
+    }
+
     private String truncate(String value) {
         if (value.length() <= maxLength) {
             return value;
         }
         return value.substring(0, maxLength - TRUNCATED.length()) + TRUNCATED;
+    }
+
+    private static final class BoundedWriter extends Writer {
+
+        private final int maxLength;
+        private final StringBuilder output;
+        private boolean truncated;
+
+        BoundedWriter(int maxLength) {
+            this.maxLength = maxLength;
+            this.output = new StringBuilder(Math.min(maxLength, 8_192));
+        }
+
+        @Override
+        public void write(char[] buffer, int offset, int length) {
+            Objects.checkFromIndexSize(offset, length, buffer.length);
+            if (length == 0 || truncated) {
+                return;
+            }
+            int accepted = Math.min(length, maxLength - output.length());
+            output.append(buffer, offset, accepted);
+            if (accepted < length) {
+                markTruncated();
+            }
+        }
+
+        @Override
+        public void write(String value, int offset, int length) {
+            Objects.requireNonNull(value, "value");
+            Objects.checkFromIndexSize(offset, length, value.length());
+            if (length == 0 || truncated) {
+                return;
+            }
+            int accepted = Math.min(length, maxLength - output.length());
+            output.append(value, offset, offset + accepted);
+            if (accepted < length) {
+                markTruncated();
+            }
+        }
+
+        @Override
+        public void write(int value) {
+            if (truncated) {
+                return;
+            }
+            if (output.length() < maxLength) {
+                output.append((char) value);
+                return;
+            }
+            markTruncated();
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+
+        String value() {
+            return output.toString();
+        }
+
+        private void markTruncated() {
+            truncated = true;
+            output.setLength(maxLength - TRUNCATED.length());
+            output.append(TRUNCATED);
+        }
     }
 
     private static final class Change {
