@@ -319,7 +319,7 @@ public final class SensitiveJsonSanitizer {
                 consecutiveBackslashes++;
                 continue;
             }
-            if (current == quote && consecutiveBackslashes % 2 == 1) {
+            if (current == quote && consecutiveBackslashes % 4 == 1) {
                 return cursor + 1;
             }
             consecutiveBackslashes = 0;

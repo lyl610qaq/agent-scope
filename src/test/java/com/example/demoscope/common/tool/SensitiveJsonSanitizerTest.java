@@ -407,12 +407,14 @@ class SensitiveJsonSanitizerTest {
     }
 
     @Test
-    void ignoresEvenBackslashRunBeforeNestedDoubleQuote() {
+    void distinguishesNestedAndClosingEscapedDoubleQuotes() {
         SensitiveJsonSanitizer sanitizer =
                 new SensitiveJsonSanitizer(OBJECT_MAPPER);
         String input = "password=\\\"SECRET_A"
-                + "\\\\"
-                + "\"SECRET_B,SECRET_C\\\", safe=VISIBLE";
+                + "\\".repeat(3)
+                + "\"SECRET_B,;{SECRET_C}[value]"
+                + "\\".repeat(5)
+                + "\", safe=VISIBLE";
 
         String sanitized = sanitizer.sanitizePlainText(input);
 
@@ -422,18 +424,30 @@ class SensitiveJsonSanitizerTest {
     }
 
     @Test
-    void ignoresEvenBackslashRunBeforeNestedSingleQuote() {
+    void distinguishesNestedAndClosingEscapedSingleQuotes() {
         SensitiveJsonSanitizer sanitizer =
                 new SensitiveJsonSanitizer(OBJECT_MAPPER);
         String input = "token=\\'SECRET_A"
-                + "\\\\"
-                + "'SECRET_B;SECRET_C\\', safe=VISIBLE";
+                + "\\".repeat(3)
+                + "'SECRET_B,;{SECRET_C}[value]"
+                + "\\".repeat(5)
+                + "', safe=VISIBLE";
 
         String sanitized = sanitizer.sanitizePlainText(input);
 
         assertThat(sanitized)
                 .contains("[REDACTED]", "safe=VISIBLE")
                 .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
+    }
+
+    @Test
+    void onlyModFourOneBackslashRunsEndEscapedDoubleQuotedValues() {
+        assertEscapedQuoteBackslashTable("password", '"');
+    }
+
+    @Test
+    void onlyModFourOneBackslashRunsEndEscapedSingleQuotedValues() {
+        assertEscapedQuoteBackslashTable("token", '\'');
     }
 
     @Test
@@ -480,5 +494,38 @@ class SensitiveJsonSanitizerTest {
                         SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH)
                 .contains("[REDACTED]")
                 .doesNotContain(sensitiveValues);
+    }
+
+    private static void assertEscapedQuoteBackslashTable(
+            String key,
+            char quote) {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        for (int backslashCount = 0; backslashCount <= 7; backslashCount++) {
+            String input = key + "=\\" + quote + "SECRET_A"
+                    + "\\".repeat(backslashCount)
+                    + quote
+                    + "AFTER_CANDIDATE,;{}[]"
+                    + "\\"
+                    + quote
+                    + ", safe=VISIBLE";
+
+            String sanitized = sanitizer.sanitizePlainText(input);
+
+            assertThat(sanitized)
+                    .as("backslash count %s", backslashCount)
+                    .contains("[REDACTED]", "safe=VISIBLE")
+                    .doesNotContain("SECRET_A");
+            if (backslashCount % 4 == 1) {
+                assertThat(sanitized)
+                        .as("backslash count %s ends the value", backslashCount)
+                        .contains("AFTER_CANDIDATE");
+            }
+            else {
+                assertThat(sanitized)
+                        .as("backslash count %s remains value content", backslashCount)
+                        .doesNotContain("AFTER_CANDIDATE");
+            }
+        }
     }
 }

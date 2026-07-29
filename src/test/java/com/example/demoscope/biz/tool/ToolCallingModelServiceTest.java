@@ -1046,8 +1046,9 @@ class ToolCallingModelServiceTest {
 
     @Test
     void redactsEscapedQuotedRuntimeFailureAcrossServiceOutputs() {
-        String failureMessage =
-                "tool failed password=\\\"SECRET_A,SECRET_B\\\"";
+        String failureMessage = "tool failed password=\\\"SECRET_A"
+                + "\\".repeat(3)
+                + "\"SECRET_B,SECRET_C\\\"";
         FakeModel model = new FakeModel();
         model.enqueueComplete(new OpenAiChatCompletion(
                 "response-1",
@@ -1083,15 +1084,16 @@ class ToolCallingModelServiceTest {
             assertThat(logs.infoMessages()).allSatisfy(message ->
                     assertThat(message).doesNotContain(
                             "SECRET_A",
-                            "SECRET_B"));
+                            "SECRET_B",
+                            "SECRET_C"));
             FinishedLogPayload finished =
                     finishedLogPayload(logs.toolCallMessages().get(1));
             assertThat(finished.result())
                     .contains("[REDACTED]")
-                    .doesNotContain("SECRET_A", "SECRET_B");
+                    .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
             assertThat(finished.error())
                     .contains("[REDACTED]")
-                    .doesNotContain("SECRET_A", "SECRET_B");
+                    .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
         }
 
         assertThat(tool.seenContext).isNotNull();
@@ -1104,20 +1106,21 @@ class ToolCallingModelServiceTest {
             assertThat(record.status()).isEqualTo(ToolCallStatus.FAILED);
             assertThat(record.rawResultJson())
                     .contains("[REDACTED]")
-                    .doesNotContain("SECRET_A", "SECRET_B");
+                    .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
             assertThat(record.errorMessage())
                     .contains("[REDACTED]")
-                    .doesNotContain("SECRET_A", "SECRET_B");
+                    .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
         });
         assertThat(model.completeCalls.get(1).get(3).content())
                 .contains("[REDACTED]")
-                .doesNotContain("SECRET_A", "SECRET_B");
+                .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
     }
 
     @Test
     void redactsEscapedQuotedUncheckedIoWhilePreservingInterruptionEffects() {
-        String failureMessage =
-                "socket failed password=\\\"SECRET_A,SECRET_B;SECRET_C\\\"";
+        String failureMessage = "socket failed password=\\\"SECRET_A"
+                + "\\".repeat(3)
+                + "\"SECRET_B,SECRET_C\\\"";
         FakeModel model = new FakeModel();
         model.enqueueComplete(new OpenAiChatCompletion(
                 "response-1",
