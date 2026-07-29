@@ -555,31 +555,145 @@ class ToolCallingModelServiceTest {
                 new FakeRegistry(List.of(tool)),
                 recorder,
                 4);
+        IOException cause = new IOException(
+                "websocket closed Authorization: Bearer websocket-secret "
+                        + "with sk-live-websocket-secret");
+        UncheckedIOException failure = new UncheckedIOException(cause);
+        List<String> events = new ArrayList<>();
         ToolCallEventSink throwingSink = new ToolCallEventSink() {
             @Override
             public void started(String toolName, String message) {
-                throw new UncheckedIOException(new IOException("websocket closed"));
+                events.add("started");
+                throw failure;
             }
 
             @Override
             public void finished(String toolName, ToolCallStatus status, int evidenceCount) {
+                events.add("finished");
             }
         };
 
-        assertThatThrownBy(() -> service.generate(
-                "system",
-                "user",
-                new ToolCallContext(
-                        "user-1",
-                        "conversation-1",
-                        "CHAT",
-                        null,
-                        throwingSink)))
-                .isInstanceOf(UncheckedIOException.class)
-                .hasCauseInstanceOf(IOException.class);
+        try (ToolLogCapture logs = new ToolLogCapture()) {
+            assertThatThrownBy(() -> service.generate(
+                    "system",
+                    "user",
+                    new ToolCallContext(
+                            "user-1",
+                            "conversation-1",
+                            "CHAT",
+                            null,
+                            throwingSink)))
+                    .isSameAs(failure)
+                    .hasCause(cause);
+
+            assertThat(logs.infoMessages()).hasSize(2);
+            Matcher started = matcher(
+                    STARTED_LOG_PATTERN,
+                    logs.infoMessages().get(0));
+            Matcher finished = matcher(
+                    FINISHED_LOG_PATTERN,
+                    logs.infoMessages().get(1));
+            assertThat(started.group(1)).isEqualTo(finished.group(1));
+            assertThat(started.group(2)).isEqualTo("CHAT");
+            assertThat(started.group(3)).isEqualTo("conversation-1");
+            assertThat(started.group(4)).isEqualTo("query_rag_knowledge");
+            assertThat(finished.group(2)).isEqualTo("CHAT");
+            assertThat(finished.group(3)).isEqualTo("conversation-1");
+            assertThat(finished.group(4)).isEqualTo("query_rag_knowledge");
+            assertThat(finished.group(5)).isEqualTo("FAILED");
+            assertThat(Long.parseLong(finished.group(6))).isNotNegative();
+            assertThat(Integer.parseInt(finished.group(7))).isZero();
+            assertThat(finished.group(8))
+                    .contains("[REDACTED]")
+                    .doesNotContain(
+                            "websocket-secret",
+                            "sk-live-websocket-secret");
+            assertThat(finished.group(9))
+                    .contains("[REDACTED]")
+                    .doesNotContain(
+                            "websocket-secret",
+                            "sk-live-websocket-secret");
+        }
 
         assertThat(tool.seenContext).isNull();
         assertThat(recorder.records).isEmpty();
+        assertThat(events).containsExactly("started");
+        assertThat(model.completeCalls).hasSize(1);
+    }
+
+    @Test
+    void finishedLogAppenderFailureDoesNotReplaceUncheckedIoFromEventSink() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        RecordingTool tool = RecordingTool.success(
+                "query_rag_knowledge",
+                ToolCallResult.success("query_rag_knowledge", Map.of("ok", true), 1));
+        RecordingRecorder recorder = new RecordingRecorder();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                4);
+        IOException cause = new IOException("websocket closed");
+        UncheckedIOException failure = new UncheckedIOException(cause);
+        List<String> events = new ArrayList<>();
+
+        try (ToolLogCapture logs = new ToolLogCapture()) {
+            ThrowingAppender throwingAppender = new ThrowingAppender(
+                    "Authorization: Bearer appender-secret "
+                            + "with sk-live-appender-secret");
+            throwingAppender.start();
+            ToolCallEventSink throwingSink = new ToolCallEventSink() {
+                @Override
+                public void started(String toolName, String message) {
+                    events.add("started");
+                    logs.logger().addAppender(throwingAppender);
+                    throw failure;
+                }
+
+                @Override
+                public void finished(
+                        String toolName,
+                        ToolCallStatus status,
+                        int evidenceCount) {
+                    events.add("finished");
+                }
+            };
+
+            try {
+                assertThatThrownBy(() -> service.generate(
+                        "system",
+                        "user",
+                        new ToolCallContext(
+                                "user-1",
+                                "conversation-1",
+                                "CHAT",
+                                null,
+                                throwingSink)))
+                        .isSameAs(failure)
+                        .hasCause(cause);
+
+                assertThat(throwingAppender.invocationCount())
+                        .isGreaterThanOrEqualTo(1);
+                assertThat(logs.toolCallMessages()).hasSize(2);
+                assertThat(logs.messages())
+                        .noneMatch(message -> message.contains("appender-secret"));
+            } finally {
+                logs.logger().detachAppender(throwingAppender);
+                throwingAppender.stop();
+            }
+        }
+
+        assertThat(tool.seenContext).isNull();
+        assertThat(recorder.records).isEmpty();
+        assertThat(events).containsExactly("started");
+        assertThat(model.completeCalls).hasSize(1);
     }
 
     @Test
@@ -920,8 +1034,7 @@ class ToolCallingModelServiceTest {
             String arguments = startedArguments(
                     logs.toolCallMessages().get(0));
             assertLogPayloadSafeAndBounded(arguments);
-            assertEncodedControlCharacters(arguments);
-            assertThat(arguments.endsWith("[TRUNCATED]")).isTrue();
+            assertThat(arguments).isEqualTo("[TRUNCATED]");
 
             FinishedLogPayload finished = finishedLogPayload(
                     logs.toolCallMessages().get(3));
@@ -1549,6 +1662,13 @@ class ToolCallingModelServiceTest {
 
         List<String> messages() {
             return appender.list.stream()
+                    .map(ILoggingEvent::getFormattedMessage)
+                    .toList();
+        }
+
+        List<String> infoMessages() {
+            return appender.list.stream()
+                    .filter(event -> event.getLevel() == Level.INFO)
                     .map(ILoggingEvent::getFormattedMessage)
                     .toList();
         }

@@ -227,6 +227,12 @@ public final class ToolCallingModelService {
             result = ToolCallResult.failed(toolName, INVALID_ARGUMENTS_MESSAGE);
         }
         catch (UncheckedIOException exception) {
+            logInterruptedToolCallFinishedSafely(
+                    toolCallId,
+                    toolName,
+                    context,
+                    exception,
+                    startedNanos);
             throw exception;
         }
         catch (RuntimeException exception) {
@@ -252,6 +258,28 @@ public final class ToolCallingModelService {
             context.eventSink().finished(toolName, result.status(), result.evidenceCount());
         }
         return result;
+    }
+
+    private void logInterruptedToolCallFinishedSafely(
+            UUID toolCallId,
+            String toolName,
+            ToolCallContext context,
+            UncheckedIOException interruption,
+            long startedNanos) {
+        try {
+            ToolCallResult result = ToolCallResult.failed(
+                    toolName,
+                    safeFailureMessage(interruption));
+            logToolCallFinishedSafely(
+                    toolCallId,
+                    toolName,
+                    context,
+                    result,
+                    durationMsSince(startedNanos));
+        }
+        catch (RuntimeException exception) {
+            logToolCallFailureSafely("TOOL_CALL_FINISHED", exception);
+        }
     }
 
     private ToolCallContext withBestEffortEventSink(
