@@ -267,6 +267,9 @@ public final class ToolCallingModelService {
             UncheckedIOException interruption,
             long startedNanos) {
         try {
+            if (!LOGGER.isInfoEnabled()) {
+                return;
+            }
             ToolCallResult result = ToolCallResult.failed(
                     toolName,
                     safeFailureMessage(interruption));

@@ -419,7 +419,7 @@ class ToolCallingModelServiceTest {
                 .containsExactly(ToolCallStatus.FAILED, ToolCallStatus.FAILED);
         assertThat(recorder.records.get(0).rawArgumentsJson())
                 .doesNotContain("p@ssw0rd")
-                .contains("[REDACTED]");
+                .isEqualTo("[TRUNCATED]");
         assertThat(recorder.records.get(0).errorMessage())
                 .doesNotContain("p@ssw0rd");
         assertThat(recorder.records.get(1).rawArgumentsJson())
@@ -963,7 +963,7 @@ class ToolCallingModelServiceTest {
             }
 
             assertThat(logs.toolCallMessages().get(0))
-                    .contains("[REDACTED]")
+                    .contains("[TRUNCATED]")
                     .doesNotContain("invalid-password");
             assertThat(logs.toolCallMessages().get(3))
                     .contains("[REDACTED]")
@@ -976,6 +976,71 @@ class ToolCallingModelServiceTest {
             assertThat(logs.toolCallMessages())
                     .allSatisfy(message -> assertThat(message)
                             .doesNotContain("\r", "\n"));
+        }
+    }
+
+    @Test
+    void redactsLongUnclosedSensitiveRuntimeFailureAcrossServiceOutputs() {
+        String sensitivePrefix = "password=\"prefix TOPSECRET";
+        String failureMessage = sensitivePrefix
+                + "x".repeat(
+                        SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH
+                                - sensitivePrefix.length());
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "throwing_tool",
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "answer after long sensitive failure",
+                List.of()));
+        RecordingTool tool = RecordingTool.throwing(
+                "throwing_tool",
+                new IllegalStateException(failureMessage));
+        RecordingRecorder recorder = new RecordingRecorder();
+        List<String> events = new ArrayList<>();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                4);
+
+        try (ToolLogCapture logs = new ToolLogCapture()) {
+            String answer = service.generate(
+                    "system",
+                    "user",
+                    context(events));
+
+            assertThat(answer).isEqualTo("answer after long sensitive failure");
+            assertThat(tool.seenContext).isNotNull();
+            assertThat(model.completeCalls).hasSize(2);
+            assertThat(events).hasSize(2);
+            assertThat(events.get(0)).startsWith("started:throwing_tool:");
+            assertThat(events.get(1)).isEqualTo(
+                    "finished:throwing_tool:FAILED:0");
+            assertThat(logs.toolCallMessages()).hasSize(2);
+            assertThat(logs.messages()).allSatisfy(message ->
+                    assertThat(message).doesNotContain("TOPSECRET"));
+            assertThat(logs.toolCallMessages().get(1))
+                    .contains("[REDACTED]");
+
+            assertThat(recorder.records).singleElement().satisfies(record -> {
+                assertThat(record.status()).isEqualTo(ToolCallStatus.FAILED);
+                assertThat(record.rawArgumentsJson()).doesNotContain("TOPSECRET");
+                assertThat(record.rawResultJson())
+                        .contains("[REDACTED]")
+                        .doesNotContain("TOPSECRET");
+                assertThat(record.errorMessage())
+                        .contains("[REDACTED]")
+                        .doesNotContain("TOPSECRET");
+            });
+            assertThat(model.completeCalls.get(1).get(3).content())
+                    .contains("[REDACTED]")
+                    .doesNotContain("TOPSECRET");
         }
     }
 
@@ -1205,9 +1270,76 @@ class ToolCallingModelServiceTest {
                     .as("only recorder and model feedback serialize the result")
                     .isEqualTo(2);
             assertThat(objectMapper.jsonParseCount())
-                    .as("only execution, recorder and model feedback parse JSON")
-                    .isEqualTo(4);
+                    .as("only tool argument execution uses ObjectMapper parsing")
+                    .isEqualTo(1);
         }
+    }
+
+    @Test
+    void skipsInterruptedLogPayloadWorkWhenInfoLoggingIsDisabled() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        RecordingTool tool = RecordingTool.success(
+                "query_rag_knowledge",
+                ToolCallResult.success(
+                        "query_rag_knowledge",
+                        Map.of("ok", true),
+                        1));
+        RecordingRecorder recorder = new RecordingRecorder();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                4);
+        IOException cause = new IOException("websocket closed");
+        MessageCountingUncheckedIOException failure =
+                new MessageCountingUncheckedIOException(cause);
+        List<String> events = new ArrayList<>();
+        ToolCallEventSink throwingSink = new ToolCallEventSink() {
+            @Override
+            public void started(String toolName, String message) {
+                events.add("started");
+                throw failure;
+            }
+
+            @Override
+            public void finished(
+                    String toolName,
+                    ToolCallStatus status,
+                    int evidenceCount) {
+                events.add("finished");
+            }
+        };
+
+        try (ToolLogCapture logs = new ToolLogCapture(Level.WARN)) {
+            assertThatThrownBy(() -> service.generate(
+                    "system",
+                    "user",
+                    new ToolCallContext(
+                            "user-1",
+                            "conversation-1",
+                            "CHAT",
+                            null,
+                            throwingSink)))
+                    .isSameAs(failure)
+                    .hasCause(cause);
+
+            assertThat(logs.messages()).isEmpty();
+        }
+
+        assertThat(failure.messageReadCount())
+                .as("disabled INFO logging does not inspect interruption payload")
+                .isZero();
+        assertThat(tool.seenContext).isNull();
+        assertThat(recorder.records).isEmpty();
+        assertThat(events).containsExactly("started");
+        assertThat(model.completeCalls).hasSize(1);
     }
 
     @Test
@@ -1465,6 +1597,26 @@ class ToolCallingModelServiceTest {
     }
 
     private record FinishedLogPayload(String result, String error) {
+    }
+
+    private static final class MessageCountingUncheckedIOException
+            extends UncheckedIOException {
+
+        private int messageReadCount;
+
+        private MessageCountingUncheckedIOException(IOException cause) {
+            super(cause);
+        }
+
+        int messageReadCount() {
+            return messageReadCount;
+        }
+
+        @Override
+        public String getMessage() {
+            messageReadCount++;
+            return super.getMessage();
+        }
     }
 
     private static final class CountingObjectMapper extends ObjectMapper {
