@@ -378,6 +378,100 @@ class SensitiveJsonSanitizerTest {
                 "sk-live-");
     }
 
+    @Test
+    void sanitizesEscapedDoubleQuotedValueAcrossStructuralCharacters() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "password=\\\"SECRET_A,SECRET_B;{SECRET_C}[value]\\\""
+                + ", safe=VISIBLE";
+
+        String sanitized = sanitizer.sanitizePlainText(input);
+
+        assertThat(sanitized)
+                .contains("[REDACTED]", "safe=VISIBLE")
+                .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
+    }
+
+    @Test
+    void sanitizesEscapedSingleQuotedValueAcrossStructuralCharacters() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "token=\\'SECRET_A,SECRET_B;{SECRET_C}[value]\\'"
+                + ", safe=VISIBLE";
+
+        String sanitized = sanitizer.sanitizePlainText(input);
+
+        assertThat(sanitized)
+                .contains("[REDACTED]", "safe=VISIBLE")
+                .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
+    }
+
+    @Test
+    void ignoresEvenBackslashRunBeforeNestedDoubleQuote() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "password=\\\"SECRET_A"
+                + "\\\\"
+                + "\"SECRET_B,SECRET_C\\\", safe=VISIBLE";
+
+        String sanitized = sanitizer.sanitizePlainText(input);
+
+        assertThat(sanitized)
+                .contains("[REDACTED]", "safe=VISIBLE")
+                .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
+    }
+
+    @Test
+    void ignoresEvenBackslashRunBeforeNestedSingleQuote() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "token=\\'SECRET_A"
+                + "\\\\"
+                + "'SECRET_B;SECRET_C\\', safe=VISIBLE";
+
+        String sanitized = sanitizer.sanitizePlainText(input);
+
+        assertThat(sanitized)
+                .contains("[REDACTED]", "safe=VISIBLE")
+                .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
+    }
+
+    @Test
+    void consumesUnclosedEscapedDoubleQuotedValueToTheBoundedEnd() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "password=\\\"SECRET_A,SECRET_B;{SECRET_C}[value]"
+                + " safe=VISIBLE";
+
+        String sanitized = sanitizer.sanitizePlainText(input);
+
+        assertThat(sanitized)
+                .contains("[REDACTED]")
+                .doesNotContain(
+                        "SECRET_A",
+                        "SECRET_B",
+                        "SECRET_C",
+                        "safe=VISIBLE");
+    }
+
+    @Test
+    void consumesUnclosedEscapedSingleQuotedValueToTheBoundedEnd() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "token=\\'SECRET_A,SECRET_B;{SECRET_C}[value]"
+                + " safe=VISIBLE";
+
+        String sanitized = sanitizer.sanitizePlainText(input);
+
+        assertThat(sanitized)
+                .contains("[REDACTED]")
+                .doesNotContain(
+                        "SECRET_A",
+                        "SECRET_B",
+                        "SECRET_C",
+                        "safe=VISIBLE");
+    }
+
     private static void assertBoundedAndRedacted(
             String value,
             String... sensitiveValues) {

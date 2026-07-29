@@ -272,7 +272,10 @@ public final class SensitiveJsonSanitizer {
         if (first == '\\'
                 && start + 1 < value.length()
                 && isQuote(value.charAt(start + 1))) {
-            return escapedQuotedValueEnd(value, start + 2);
+            return escapedQuotedValueEnd(
+                    value,
+                    start + 2,
+                    value.charAt(start + 1));
         }
 
         int credentialEnd = authorizationCredentialEndAt(value, start);
@@ -305,18 +308,23 @@ public final class SensitiveJsonSanitizer {
         return value.length();
     }
 
-    private int escapedQuotedValueEnd(String value, int start) {
-        int cursor = start;
-        while (cursor < value.length()
-                && value.charAt(cursor) != '\r'
-                && value.charAt(cursor) != '\n'
-                && value.charAt(cursor) != ','
-                && value.charAt(cursor) != ';'
-                && value.charAt(cursor) != '}'
-                && value.charAt(cursor) != ']') {
-            cursor++;
+    private int escapedQuotedValueEnd(
+            String value,
+            int start,
+            char quote) {
+        int consecutiveBackslashes = 0;
+        for (int cursor = start; cursor < value.length(); cursor++) {
+            char current = value.charAt(cursor);
+            if (current == '\\') {
+                consecutiveBackslashes++;
+                continue;
+            }
+            if (current == quote && consecutiveBackslashes % 2 == 1) {
+                return cursor + 1;
+            }
+            consecutiveBackslashes = 0;
         }
-        return cursor;
+        return value.length();
     }
 
     private int authorizationCredentialEndAt(String value, int start) {

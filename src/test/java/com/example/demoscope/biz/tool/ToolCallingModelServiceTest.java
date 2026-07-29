@@ -1045,6 +1045,144 @@ class ToolCallingModelServiceTest {
     }
 
     @Test
+    void redactsEscapedQuotedRuntimeFailureAcrossServiceOutputs() {
+        String failureMessage =
+                "tool failed password=\\\"SECRET_A,SECRET_B\\\"";
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "throwing_tool",
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "answer after escaped sensitive failure",
+                List.of()));
+        RecordingTool tool = RecordingTool.throwing(
+                "throwing_tool",
+                new IllegalStateException(failureMessage));
+        RecordingRecorder recorder = new RecordingRecorder();
+        List<String> events = new ArrayList<>();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                4);
+
+        try (ToolLogCapture logs = new ToolLogCapture()) {
+            String answer = service.generate(
+                    "system",
+                    "user",
+                    context(events));
+
+            assertThat(answer).isEqualTo(
+                    "answer after escaped sensitive failure");
+            assertThat(logs.toolCallMessages()).hasSize(2);
+            assertThat(logs.infoMessages()).allSatisfy(message ->
+                    assertThat(message).doesNotContain(
+                            "SECRET_A",
+                            "SECRET_B"));
+            FinishedLogPayload finished =
+                    finishedLogPayload(logs.toolCallMessages().get(1));
+            assertThat(finished.result())
+                    .contains("[REDACTED]")
+                    .doesNotContain("SECRET_A", "SECRET_B");
+            assertThat(finished.error())
+                    .contains("[REDACTED]")
+                    .doesNotContain("SECRET_A", "SECRET_B");
+        }
+
+        assertThat(tool.seenContext).isNotNull();
+        assertThat(model.completeCalls).hasSize(2);
+        assertThat(events)
+                .hasSize(2)
+                .last()
+                .isEqualTo("finished:throwing_tool:FAILED:0");
+        assertThat(recorder.records).singleElement().satisfies(record -> {
+            assertThat(record.status()).isEqualTo(ToolCallStatus.FAILED);
+            assertThat(record.rawResultJson())
+                    .contains("[REDACTED]")
+                    .doesNotContain("SECRET_A", "SECRET_B");
+            assertThat(record.errorMessage())
+                    .contains("[REDACTED]")
+                    .doesNotContain("SECRET_A", "SECRET_B");
+        });
+        assertThat(model.completeCalls.get(1).get(3).content())
+                .contains("[REDACTED]")
+                .doesNotContain("SECRET_A", "SECRET_B");
+    }
+
+    @Test
+    void redactsEscapedQuotedUncheckedIoWhilePreservingInterruptionEffects() {
+        String failureMessage =
+                "socket failed password=\\\"SECRET_A,SECRET_B;SECRET_C\\\"";
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-1",
+                        "throwing_tool",
+                        "{\"query\":\"HashMap\"}"))));
+        IOException cause = new IOException(failureMessage);
+        UncheckedIOException failure = new UncheckedIOException(cause);
+        RecordingTool tool = RecordingTool.throwing(
+                "throwing_tool",
+                failure);
+        RecordingRecorder recorder = new RecordingRecorder();
+        List<String> events = new ArrayList<>();
+        ToolCallingModelService service = service(
+                model,
+                new FakeRegistry(List.of(tool)),
+                recorder,
+                4);
+
+        try (ToolLogCapture logs = new ToolLogCapture()) {
+            assertThatThrownBy(() -> service.generate(
+                    "system",
+                    "user",
+                    context(events)))
+                    .isSameAs(failure)
+                    .hasCause(cause);
+
+            assertThat(logs.infoMessages()).hasSize(2);
+            Matcher started = matcher(
+                    STARTED_LOG_PATTERN,
+                    logs.infoMessages().get(0));
+            Matcher finished = matcher(
+                    FINISHED_LOG_PATTERN,
+                    logs.infoMessages().get(1));
+            assertThat(started.group(1)).isEqualTo(finished.group(1));
+            assertThat(finished.group(5)).isEqualTo("FAILED");
+            assertThat(finished.group(8))
+                    .contains("[REDACTED]")
+                    .doesNotContain(
+                            "SECRET_A",
+                            "SECRET_B",
+                            "SECRET_C");
+            assertThat(finished.group(9))
+                    .contains("[REDACTED]")
+                    .doesNotContain(
+                            "SECRET_A",
+                            "SECRET_B",
+                            "SECRET_C");
+            assertThat(logs.infoMessages()).allSatisfy(message ->
+                    assertThat(message).doesNotContain(
+                            "SECRET_A",
+                            "SECRET_B",
+                            "SECRET_C"));
+        }
+
+        assertThat(tool.seenContext).isNotNull();
+        assertThat(recorder.records).isEmpty();
+        assertThat(events).singleElement().satisfies(event ->
+                assertThat(event).startsWith("started:throwing_tool:"));
+        assertThat(model.completeCalls).hasSize(1);
+    }
+
+    @Test
     void encodesControlCharactersAndBoundsEveryLoggedPayload() {
         String malformedArguments =
                 CONTROL_CHARACTERS
