@@ -2,9 +2,11 @@ package com.example.demoscope.common.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
 class SensitiveJsonSanitizerTest {
@@ -461,6 +463,61 @@ class SensitiveJsonSanitizerTest {
     }
 
     @Test
+    void sanitizesRepeatedlyEscapedDoubleQuotedKeys() {
+        assertRepeatedlyEscapedQuotedKeyLevels('"');
+    }
+
+    @Test
+    void sanitizesRepeatedlyEscapedSingleQuotedKeys() {
+        assertRepeatedlyEscapedQuotedKeyLevels('\'');
+    }
+
+    @Test
+    void consumesInvalidOrMismatchedEscapedSensitiveKeys() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        for (char quote : new char[] {'"', '\''}) {
+            for (int backslashCount : new int[] {2, 4, 5, 6}) {
+                String input = "\\".repeat(backslashCount)
+                        + quote
+                        + "password"
+                        + "\\".repeat(backslashCount)
+                        + quote
+                        + ":SECRET_A, safe=VISIBLE";
+
+                assertThat(sanitizer.sanitizePlainText(input))
+                        .as("invalid opening level %s", backslashCount)
+                        .contains("[REDACTED]")
+                        .doesNotContain("SECRET_A", "safe=VISIBLE");
+            }
+
+            String mismatched = "\\".repeat(3)
+                    + quote
+                    + "password\\"
+                    + quote
+                    + ":SECRET_B, safe=VISIBLE";
+            assertThat(sanitizer.sanitizePlainText(mismatched))
+                    .as("mismatched closing level for quote %s", quote)
+                    .contains("[REDACTED]")
+                    .doesNotContain("SECRET_B", "safe=VISIBLE");
+        }
+    }
+
+    @Test
+    void scansLongBackslashRunsWithinLinearTime() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        String input = "\\".repeat(
+                SensitiveJsonSanitizer.DEFAULT_MAX_LENGTH);
+
+        String sanitized = assertTimeoutPreemptively(
+                Duration.ofSeconds(5),
+                () -> sanitizer.sanitizePlainText(input));
+
+        assertThat(sanitized).isEqualTo(input);
+    }
+
+    @Test
     void consumesAmbiguousEscapedOpeningsToTheBoundedEnd() {
         SensitiveJsonSanitizer sanitizer =
                 new SensitiveJsonSanitizer(OBJECT_MAPPER);
@@ -587,6 +644,30 @@ class SensitiveJsonSanitizerTest {
                     .as("escape depth %s", depth)
                     .contains("[REDACTED]", "safe=VISIBLE")
                     .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
+        }
+    }
+
+    private static void assertRepeatedlyEscapedQuotedKeyLevels(char quote) {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        for (int depth = 0; depth <= 3; depth++) {
+            int backslashCount = (1 << depth) - 1;
+            String escapedQuote = "\\".repeat(backslashCount) + quote;
+            String input = escapedQuote
+                    + "password"
+                    + escapedQuote
+                    + ":"
+                    + escapedQuote
+                    + "SECRET_A,SECRET_B"
+                    + escapedQuote
+                    + ", safe=VISIBLE";
+
+            String sanitized = sanitizer.sanitizePlainText(input);
+
+            assertThat(sanitized)
+                    .as("key escape depth %s", depth)
+                    .contains("[REDACTED]", "safe=VISIBLE")
+                    .doesNotContain("SECRET_A", "SECRET_B");
         }
     }
 }

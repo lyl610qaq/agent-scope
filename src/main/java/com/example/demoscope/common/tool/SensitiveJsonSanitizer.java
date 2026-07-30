@@ -179,20 +179,31 @@ public final class SensitiveJsonSanitizer {
         if (!isKeyBoundary(value, start)) {
             return null;
         }
+        if (start > 0
+                && value.charAt(start) == '\\'
+                && value.charAt(start - 1) == '\\') {
+            return null;
+        }
 
         int cursor = start;
         char quote = 0;
-        boolean escapedQuote = false;
-        if (cursor + 1 < value.length()
-                && value.charAt(cursor) == '\\'
-                && isQuote(value.charAt(cursor + 1))) {
-            escapedQuote = true;
-            quote = value.charAt(cursor + 1);
-            cursor += 2;
+        int openingBackslashes = consecutiveBackslashesAt(value, cursor);
+        int openingQuote = cursor + openingBackslashes;
+        boolean invalidOpening = false;
+        if (openingBackslashes > 0
+                && openingQuote < value.length()
+                && isQuote(value.charAt(openingQuote))) {
+            quote = value.charAt(openingQuote);
+            invalidOpening = !isRepeatedEscapeLevel(openingBackslashes);
+            cursor = openingQuote + 1;
         }
         else if (isQuote(value.charAt(cursor))) {
             quote = value.charAt(cursor);
+            openingBackslashes = 0;
             cursor++;
+        }
+        else {
+            openingBackslashes = 0;
         }
 
         int keyStart = cursor;
@@ -210,21 +221,20 @@ public final class SensitiveJsonSanitizer {
         }
 
         if (quote != 0) {
-            if (escapedQuote) {
-                if (cursor + 1 >= value.length()
-                        || value.charAt(cursor) != '\\'
-                        || value.charAt(cursor + 1) != quote) {
-                    return null;
-                }
-                cursor += 2;
+            if (invalidOpening) {
+                return failClosedAssignment(start, value.length());
             }
-            else {
-                if (cursor >= value.length()
-                        || value.charAt(cursor) != quote) {
-                    return null;
-                }
-                cursor++;
+            int closingBackslashes =
+                    consecutiveBackslashesAt(value, cursor);
+            int closingQuote = cursor + closingBackslashes;
+            if (closingQuote >= value.length()
+                    || value.charAt(closingQuote) != quote
+                    || !closesRepeatedlyEscapedQuote(
+                            closingBackslashes,
+                            openingBackslashes)) {
+                return failClosedAssignment(start, value.length());
             }
+            cursor = closingQuote + 1;
         }
         while (cursor < value.length()
                 && Character.isWhitespace(value.charAt(cursor))) {
@@ -319,7 +329,6 @@ public final class SensitiveJsonSanitizer {
             int start,
             char quote,
             int openingBackslashes) {
-        int escapePeriod = 2 * (openingBackslashes + 1);
         int consecutiveBackslashes = 0;
         for (int cursor = start; cursor < value.length(); cursor++) {
             char current = value.charAt(cursor);
@@ -328,8 +337,9 @@ public final class SensitiveJsonSanitizer {
                 continue;
             }
             if (current == quote
-                    && consecutiveBackslashes % escapePeriod
-                    == openingBackslashes) {
+                    && closesRepeatedlyEscapedQuote(
+                            consecutiveBackslashes,
+                            openingBackslashes)) {
                 return cursor + 1;
             }
             consecutiveBackslashes = 0;
@@ -347,6 +357,19 @@ public final class SensitiveJsonSanitizer {
 
     private boolean isRepeatedEscapeLevel(int backslashCount) {
         return (backslashCount & (backslashCount + 1)) == 0;
+    }
+
+    private boolean closesRepeatedlyEscapedQuote(
+            int closingBackslashes,
+            int openingBackslashes) {
+        int escapePeriod = 2 * (openingBackslashes + 1);
+        return closingBackslashes % escapePeriod == openingBackslashes;
+    }
+
+    private SensitiveAssignment failClosedAssignment(
+            int start,
+            int end) {
+        return new SensitiveAssignment(start, end);
     }
 
     private int authorizationCredentialEndAt(String value, int start) {
