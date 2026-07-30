@@ -9,9 +9,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
-import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
 import com.example.demoscope.biz.auth.BearerTokenExtractor;
 import com.example.demoscope.biz.auth.RuoyiCurrentUserProvider;
+import com.example.demoscope.biz.interview.DefaultInterviewUserProvider;
+import com.example.demoscope.biz.interview.InterviewUserProvider;
 import com.example.demoscope.common.tool.ToolCallEventSink;
 import com.example.demoscope.common.tool.ToolCallStatus;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
@@ -51,7 +52,7 @@ class InterviewWebSocketHandlerTest {
                 activeSnapshot()));
         InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
                 facade,
-                ruoyiProvider(token -> "user-42"),
+                interviewProvider(token -> "user-42"),
                 new InterviewResponseMapper(),
                 objectMapper,
                 clock);
@@ -106,7 +107,7 @@ class InterviewWebSocketHandlerTest {
                 any(ToolCallEventSink.class));
         InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
                 facade,
-                ruoyiProvider(token -> "user-42"),
+                interviewProvider(token -> "user-42"),
                 new InterviewResponseMapper(),
                 objectMapper,
                 clock);
@@ -146,7 +147,7 @@ class InterviewWebSocketHandlerTest {
         InterviewStreamingFacade facade = mock(InterviewStreamingFacade.class);
         InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
                 facade,
-                ruoyiProvider(token -> "user-42"),
+                interviewProvider(token -> "user-42"),
                 new InterviewResponseMapper(),
                 objectMapper,
                 clock);
@@ -171,7 +172,7 @@ class InterviewWebSocketHandlerTest {
         InterviewStreamingFacade facade = mock(InterviewStreamingFacade.class);
         InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
                 facade,
-                ruoyiProvider(token -> "user-42"),
+                interviewProvider(token -> "user-42"),
                 new InterviewResponseMapper(),
                 objectMapper,
                 clock);
@@ -194,10 +195,10 @@ class InterviewWebSocketHandlerTest {
     @Test
     void streamsAsAnonymousWhenAuthenticationIsDisabled() throws Exception {
         InterviewStreamingFacade facade = mock(InterviewStreamingFacade.class);
-        whenCreateReturns(facade, new StreamedInterviewResult("question", activeSnapshot()));
+        whenCreateReturns(facade, "anonymous:browser-session-1", new StreamedInterviewResult("question", activeSnapshot()));
         InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
                 facade,
-                new AnonymousCurrentUserProvider("anonymous"),
+                interviewProvider(token -> "user-42"),
                 new InterviewResponseMapper(),
                 objectMapper,
                 clock);
@@ -205,6 +206,7 @@ class InterviewWebSocketHandlerTest {
 
         handler.handleTextMessage(sessionSendingTo(sentPayloads), new TextMessage("""
                 {
+                  "anonymousSessionId": "browser-session-1",
                   "action": "create",
                   "direction": "JAVA_BACKEND",
                   "difficulty": "MIDDLE"
@@ -212,7 +214,7 @@ class InterviewWebSocketHandlerTest {
                 """));
 
         verify(facade).create(
-                eq("anonymous"),
+                eq("anonymous:browser-session-1"),
                 eq(InterviewSession.Direction.JAVA_BACKEND),
                 eq(InterviewSession.Difficulty.MIDDLE),
                 any(ToolCallEventSink.class));
@@ -220,11 +222,11 @@ class InterviewWebSocketHandlerTest {
     }
 
     @Test
-    void sendsUnauthorizedWhenTokenIsMissing() throws Exception {
+    void sendsUnauthorizedWhenTokenIsInvalid() throws Exception {
         InterviewStreamingFacade facade = mock(InterviewStreamingFacade.class);
         InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
                 facade,
-                ruoyiProvider(token -> null),
+                interviewProvider(token -> null),
                 new InterviewResponseMapper(),
                 objectMapper,
                 clock);
@@ -232,6 +234,7 @@ class InterviewWebSocketHandlerTest {
 
         handler.handleTextMessage(sessionSendingTo(sentPayloads), new TextMessage("""
                 {
+                  "token": "Bearer invalid",
                   "action": "current"
                 }
                 """));
@@ -247,7 +250,7 @@ class InterviewWebSocketHandlerTest {
         InterviewStreamingFacade facade = mock(InterviewStreamingFacade.class);
         InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
                 facade,
-                ruoyiProvider(token -> {
+                interviewProvider(token -> {
                     throw new IllegalStateException("redis down");
                 }),
                 new InterviewResponseMapper(),
@@ -268,15 +271,24 @@ class InterviewWebSocketHandlerTest {
         verifyNoInteractions(facade);
     }
 
-    private RuoyiCurrentUserProvider ruoyiProvider(
+    private InterviewUserProvider interviewProvider(
             com.example.demoscope.common.ruoyi.SaTokenFacade facade) {
-        return new RuoyiCurrentUserProvider(
-                new BearerTokenExtractor("Authorization"),
-                facade);
+        return new DefaultInterviewUserProvider(
+                new RuoyiCurrentUserProvider(
+                        new BearerTokenExtractor("Authorization"),
+                        facade),
+                "anonymous");
     }
 
     private void whenCreateReturns(
             InterviewStreamingFacade facade,
+            StreamedInterviewResult result) {
+        whenCreateReturns(facade, "user-42", result);
+    }
+
+    private void whenCreateReturns(
+            InterviewStreamingFacade facade,
+            String userId,
             StreamedInterviewResult result) {
         doAnswer(invocation -> {
             lastMetadata = RequestMetadataContextHolder.current()
@@ -284,7 +296,7 @@ class InterviewWebSocketHandlerTest {
             return result;
         })
                 .when(facade)
-                .create(eq("user-42"), any(), any(), any(ToolCallEventSink.class));
+                .create(eq(userId), any(), any(), any(ToolCallEventSink.class));
     }
 
     private InterviewSnapshot activeSnapshot() {

@@ -7,6 +7,7 @@ import com.example.demoscope.biz.interview.InterviewAgentOrchestrator;
 import com.example.demoscope.biz.interview.InterviewMemoryManagerAgent;
 import com.example.demoscope.biz.interview.InterviewRagPlannerAgent;
 import com.example.demoscope.biz.interview.InterviewRouterAgent;
+import com.example.demoscope.biz.interview.InterviewUserProvider;
 import com.example.demoscope.biz.interview.ScoreReviewAgent;
 import com.example.demoscope.biz.interview.ScoreReviewBiz;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
@@ -99,6 +100,8 @@ class InterviewConfigTest {
                     assertThat(context).hasSingleBean(KnowledgeRetriever.class);
                     assertThat(context)
                             .hasSingleBean(CurrentUserProvider.class);
+                    assertThat(context)
+                            .hasSingleBean(InterviewUserProvider.class);
                     assertThat(context)
                             .hasSingleBean(ShortTermMemoryProperties.class);
                 });

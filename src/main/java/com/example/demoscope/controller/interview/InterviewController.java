@@ -1,6 +1,6 @@
 package com.example.demoscope.controller.interview;
 
-import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.biz.interview.InterviewUserProvider;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.service.interview.InterviewService;
 import com.example.demoscope.domain.interview.InterviewServiceException;
@@ -33,16 +33,16 @@ import org.springframework.web.server.ResponseStatusException;
 public class InterviewController {
 
     private final InterviewService service;
-    private final CurrentUserProvider currentUserProvider;
+    private final InterviewUserProvider interviewUserProvider;
     private final Clock clock;
     private final InterviewResponseMapper responseMapper = new InterviewResponseMapper();
 
     public InterviewController(
             InterviewService service,
-            CurrentUserProvider currentUserProvider,
+            InterviewUserProvider interviewUserProvider,
             Clock clock) {
         this.service = service;
-        this.currentUserProvider = currentUserProvider;
+        this.interviewUserProvider = interviewUserProvider;
         this.clock = clock;
     }
 
@@ -56,7 +56,7 @@ public class InterviewController {
                     || request.difficulty() == null) {
                 throw badRequest();
             }
-            String userId = currentUserProvider.requireUserId(servletRequest);
+            String userId = interviewUserProvider.requireUserId(servletRequest);
             return invoke(() -> service.createOrResume(
                     userId,
                     request.direction(),
@@ -68,7 +68,7 @@ public class InterviewController {
     public ResponseEntity<InterviewResponse> current(
             HttpServletRequest servletRequest) {
         return withinRequestContext(() -> {
-            String userId = currentUserProvider.requireUserId(servletRequest);
+            String userId = interviewUserProvider.requireUserId(servletRequest);
             return invoke(() -> service.current(userId));
         });
     }
@@ -78,7 +78,7 @@ public class InterviewController {
             HttpServletRequest servletRequest,
             @PathVariable UUID interviewId) {
         return withinRequestContext(() -> {
-            String userId = currentUserProvider.requireUserId(servletRequest);
+            String userId = interviewUserProvider.requireUserId(servletRequest);
             return invoke(() -> service.get(userId, interviewId));
         });
     }
@@ -94,7 +94,7 @@ public class InterviewController {
                     || !StringUtils.hasText(request.answer())) {
                 throw badRequest();
             }
-            String userId = currentUserProvider.requireUserId(servletRequest);
+            String userId = interviewUserProvider.requireUserId(servletRequest);
             return invoke(() -> service.answer(
                     userId,
                     interviewId,
@@ -108,7 +108,7 @@ public class InterviewController {
             HttpServletRequest servletRequest,
             @PathVariable UUID interviewId) {
         return withinRequestContext(() -> {
-            String userId = currentUserProvider.requireUserId(servletRequest);
+            String userId = interviewUserProvider.requireUserId(servletRequest);
             return invoke(() -> service.finish(userId, interviewId));
         });
     }

@@ -1,5 +1,7 @@
 package com.example.demoscope.config.interview;
 
+import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.biz.interview.DefaultInterviewUserProvider;
 import com.example.demoscope.biz.interview.AgenticInterviewAnswerEvaluator;
 import com.example.demoscope.biz.interview.AgenticInterviewQuestionGenerator;
 import com.example.demoscope.biz.interview.AgenticInterviewReportGenerator;
@@ -8,6 +10,7 @@ import com.example.demoscope.biz.interview.InterviewMemoryManagerAgent;
 import com.example.demoscope.biz.interview.InterviewRagPlannerAgent;
 import com.example.demoscope.biz.interview.InterviewRouterAgent;
 import com.example.demoscope.biz.interview.InterviewTargetAgent;
+import com.example.demoscope.biz.interview.InterviewUserProvider;
 import com.example.demoscope.biz.interview.ModelInterviewerAgent;
 import com.example.demoscope.biz.interview.ModelInterviewMemoryManagerAgent;
 import com.example.demoscope.biz.interview.ModelInterviewRagPlannerAgent;
@@ -36,6 +39,7 @@ import com.example.demoscope.domain.rag.KnowledgeRetriever;
 import com.example.demoscope.biz.memory.LongTermMemoryPolicy;
 import com.example.demoscope.domain.memory.LongTermMemoryRepository;
 import com.example.demoscope.domain.memory.ShortTermMemoryStore;
+import com.example.demoscope.config.auth.AuthProperties;
 import com.example.demoscope.config.memory.ShortTermMemoryProperties;
 import java.time.Clock;
 import java.util.List;
@@ -51,11 +55,24 @@ import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.transaction.support.TransactionOperations;
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(ShortTermMemoryProperties.class)
+@EnableConfigurationProperties({
+        ShortTermMemoryProperties.class,
+        AuthProperties.class
+})
 @ConditionalOnProperty(
         name = "agentscope.interview.enabled",
         havingValue = "true")
 public class InterviewConfig {
+
+    @Bean
+    InterviewUserProvider interviewUserProvider(
+            CurrentUserProvider currentUserProvider,
+            AuthProperties authProperties) {
+        return new DefaultInterviewUserProvider(
+                currentUserProvider,
+                authProperties.getAnonymousUserId(),
+                authProperties.getRuoyi().getTokenName());
+    }
 
     @Bean
     InterviewRepository interviewRepository(

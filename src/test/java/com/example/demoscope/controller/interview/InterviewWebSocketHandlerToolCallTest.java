@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
+import com.example.demoscope.biz.interview.DefaultInterviewUserProvider;
 import com.example.demoscope.common.tool.ToolCallEventSink;
 import com.example.demoscope.common.tool.ToolCallStatus;
 import com.example.demoscope.domain.interview.InterviewQuestion;
@@ -51,7 +52,9 @@ class InterviewWebSocketHandlerToolCallTest {
                 any(ToolCallEventSink.class));
         InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
                 facade,
-                new AnonymousCurrentUserProvider("user-42"),
+                new DefaultInterviewUserProvider(
+                        new AnonymousCurrentUserProvider("user-42"),
+                        "anonymous"),
                 new InterviewResponseMapper(),
                 objectMapper,
                 Clock.systemUTC());

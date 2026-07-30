@@ -1,7 +1,6 @@
 package com.example.demoscope.controller.interview;
 
 import com.example.demoscope.testsupport.interview.MutableInterviewRepository;
-import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
 import com.example.demoscope.biz.interview.AgenticInterviewAnswerEvaluator;
 import com.example.demoscope.biz.interview.AgenticInterviewQuestionGenerator;
@@ -14,6 +13,7 @@ import com.example.demoscope.biz.interview.InterviewMemoryManagerAgent;
 import com.example.demoscope.biz.interview.InterviewRagPlannerAgent;
 import com.example.demoscope.biz.interview.InterviewRouterAgent;
 import com.example.demoscope.biz.interview.InterviewTargetAgent;
+import com.example.demoscope.biz.interview.InterviewUserProvider;
 import com.example.demoscope.biz.interview.MemoryWriteDecision;
 import com.example.demoscope.biz.interview.RagQueryPlan;
 import com.example.demoscope.biz.interview.RouterDecision;
@@ -408,7 +408,7 @@ class AgenticAuthenticatedInterviewFlowTest {
     }
 
     private static final class TokenUserContext
-            implements CurrentUserProvider {
+            implements InterviewUserProvider {
 
         @Override
         public String requireUserId(HttpServletRequest request) {
@@ -420,7 +420,7 @@ class AgenticAuthenticatedInterviewFlowTest {
         }
 
         @Override
-        public String requireUserId(String rawToken) {
+        public String requireUserId(String rawToken, String anonymousSessionId) {
             if (TOKEN.equals(rawToken)) {
                 return "user-42";
             }

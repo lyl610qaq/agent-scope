@@ -14,6 +14,7 @@ import com.example.demoscope.biz.database.DatabaseQueryTool;
 import com.example.demoscope.biz.evidence.ComponentEvidenceTool;
 import com.example.demoscope.biz.evidence.ComponentKnowledgeConfigRepository;
 import com.example.demoscope.biz.rag.RagKnowledgeTool;
+import com.example.demoscope.biz.tool.EvidenceRequirementPolicy;
 import com.example.demoscope.biz.tool.FunctionToolRegistry;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
 import com.example.demoscope.common.embedding.EmbeddingClient;
@@ -23,12 +24,8 @@ import com.example.demoscope.common.llm.OpenAiChatCompletionClient;
 import com.example.demoscope.common.llm.OpenAiChatMessage;
 import com.example.demoscope.common.llm.StreamingChatTextModel;
 import com.example.demoscope.common.tavily.TavilySearchClient;
-import com.example.demoscope.common.tool.FunctionTool;
 import com.example.demoscope.common.tool.FunctionToolDefinition;
-import com.example.demoscope.common.tool.ToolCallArguments;
 import com.example.demoscope.common.tool.ToolCallContext;
-import com.example.demoscope.common.tool.ToolCallResult;
-import com.example.demoscope.common.tool.ToolCallStatus;
 import com.example.demoscope.domain.rag.KnowledgeRetriever;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -51,7 +48,7 @@ class ToolCallingConfigTest {
                     .withUserConfiguration(Infrastructure.class, ToolCallingConfig.class);
 
     @Test
-    void enabledToolsStartWithoutJdbcOrTavilyKey() {
+    void enabledToolsWithoutTavilyKeyDoNotForceComponentEvidence() {
         contextRunner
                 .withPropertyValues(
                         "agentscope.tools.enabled=true",
@@ -64,29 +61,42 @@ class ToolCallingConfigTest {
 
                     FunctionToolRegistry registry =
                             context.getBean(FunctionToolRegistry.class);
-                    assertThat(registry.definitions())
-                            .extracting(FunctionToolDefinition::name)
-                            .containsExactly("search_component_evidence");
-                    assertThat(context).hasSingleBean(ComponentEvidenceTool.class);
+                    assertThat(registry.definitions()).isEmpty();
+                    assertThat(context).doesNotHaveBean(ComponentEvidenceTool.class);
+                    assertThat(context).doesNotHaveBean(TavilySearchClient.class);
                     assertThat(context).doesNotHaveBean(RagKnowledgeTool.class);
                     assertThat(context).doesNotHaveBean(DatabaseQueryTool.class);
                     assertThat(context.getBean(ComponentKnowledgeConfigRepository.class)
                                     .findAllEnabled())
                             .hasSize(17);
 
-                    ObjectMapper objectMapper = context.getBean(ObjectMapper.class);
-                    FunctionTool componentEvidence =
-                            registry.findRequired("search_component_evidence");
-                    ToolCallArguments arguments = new ToolCallArguments(
-                            "{\"question\":\"How does Spring Boot auto configuration work?\"}",
-                            objectMapper.readTree(
-                                    "{\"question\":\"How does Spring Boot auto configuration work?\"}"));
+                    ToolCallingModelService service =
+                            context.getBean(ToolCallingModelService.class);
+                    assertThat(service.generate(
+                                    "system",
+                                    "java spring transactions",
+                                    ToolCallContext.unknown()))
+                            .isEqualTo("ok");
+                });
+    }
 
-                    ToolCallResult result =
-                            componentEvidence.execute(arguments, ToolCallContext.unknown());
+    @Test
+    void configuredTavilyKeyEnablesComponentEvidence() {
+        contextRunner
+                .withPropertyValues(
+                        "agentscope.tools.enabled=true",
+                        "agentscope.tavily.api-key=test-key")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(TavilySearchClient.class);
+                    assertThat(context).hasSingleBean(ComponentEvidenceTool.class);
+                    assertThat(context.getBean(FunctionToolRegistry.class).definitions())
+                            .extracting(FunctionToolDefinition::name)
+                            .containsExactly("search_component_evidence");
 
-                    assertThat(result.status())
-                            .isIn(ToolCallStatus.NEED_CLARIFICATION, ToolCallStatus.FAILED);
+                    EvidenceRequirementPolicy policy =
+                            context.getBean(EvidenceRequirementPolicy.class);
+                    assertThat(policy.requirementFor("java spring transactions"))
+                            .isPresent();
                 });
     }
 
@@ -189,7 +199,8 @@ class ToolCallingConfigTest {
         contextRunner
                 .withPropertyValues(
                         "agentscope.tools.enabled=true",
-                        "agentscope.pgvector.enabled=true")
+                        "agentscope.pgvector.enabled=true",
+                        "agentscope.tavily.api-key=test-key")
                 .run(context -> {
                     assertThat(context).hasSingleBean(ComponentEvidenceTool.class);
                     assertThat(context).hasSingleBean(RagKnowledgeTool.class);

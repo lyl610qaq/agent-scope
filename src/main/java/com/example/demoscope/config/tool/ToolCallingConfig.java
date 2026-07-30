@@ -45,6 +45,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcOperations;
@@ -133,6 +134,7 @@ public class ToolCallingConfig {
             name = "agentscope.tools.enabled",
             havingValue = "true",
             matchIfMissing = true)
+    @Conditional(TavilyApiKeyConfiguredCondition.class)
     TavilySearchClient tavilySearchClient(
             @Value("${agentscope.tavily.api-key:}") String apiKey,
             @Value("${agentscope.tavily.base-url:https://api.tavily.com}") String baseUrl,
@@ -142,6 +144,7 @@ public class ToolCallingConfig {
 
     @Bean
     @ConditionalOnMissingBean(ComponentEvidenceTool.class)
+    @ConditionalOnBean(TavilySearchClient.class)
     @ConditionalOnProperty(name = "agentscope.tools.enabled", havingValue = "true", matchIfMissing = true)
     ComponentEvidenceTool componentEvidenceTool(
             ComponentKnowledgeConfigRepository repository,
@@ -221,6 +224,7 @@ public class ToolCallingConfig {
 
     @Bean
     @ConditionalOnMissingBean(EvidenceRequirementPolicy.class)
+    @ConditionalOnBean(ComponentEvidenceTool.class)
     @ConditionalOnProperty(
             name = "agentscope.tools.enabled",
             havingValue = "true",
@@ -232,8 +236,7 @@ public class ToolCallingConfig {
 
     @Bean
     @ConditionalOnMissingBean(EvidenceRequirementPolicy.class)
-    @ConditionalOnProperty(name = "agentscope.tools.enabled", havingValue = "false")
-    EvidenceRequirementPolicy disabledEvidenceRequirementPolicy() {
+    EvidenceRequirementPolicy fallbackEvidenceRequirementPolicy() {
         return EvidenceRequirementPolicy.none();
     }
 

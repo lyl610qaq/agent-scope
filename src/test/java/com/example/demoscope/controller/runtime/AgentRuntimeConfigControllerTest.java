@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
         "agentscope.openai.api-key=test-key",
         "agentscope.openai.model-name=Pro/zai-org/GLM-4.7",
         "agentscope.openai.base-url=https://api.siliconflow.cn/v1",
+        "agentscope.auth.enabled=true",
         "agentscope.auth.ruoyi.token-name=X-RuoYi-Token",
         "agentscope.interview.enabled=false",
         "agentscope.embedding.api-key=embedding-key",

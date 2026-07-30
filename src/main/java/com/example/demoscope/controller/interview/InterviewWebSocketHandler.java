@@ -1,6 +1,6 @@
 package com.example.demoscope.controller.interview;
 
-import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.biz.interview.InterviewUserProvider;
 import com.example.demoscope.common.tool.ToolCallEventSink;
 import com.example.demoscope.common.tool.ToolCallStatus;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
@@ -34,19 +34,19 @@ public class InterviewWebSocketHandler extends TextWebSocketHandler {
 
     private static final int TEXT_CHUNK_SIZE = 32;
     private final InterviewStreamingFacade interviewStreamingFacade;
-    private final CurrentUserProvider currentUserProvider;
+    private final InterviewUserProvider interviewUserProvider;
     private final InterviewResponseMapper responseMapper;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
     public InterviewWebSocketHandler(
             InterviewStreamingFacade interviewStreamingFacade,
-            CurrentUserProvider currentUserProvider,
+            InterviewUserProvider interviewUserProvider,
             InterviewResponseMapper responseMapper,
             ObjectMapper objectMapper,
             Clock clock) {
         this.interviewStreamingFacade = interviewStreamingFacade;
-        this.currentUserProvider = currentUserProvider;
+        this.interviewUserProvider = interviewUserProvider;
         this.responseMapper = responseMapper;
         this.objectMapper = objectMapper;
         this.clock = clock;
@@ -71,7 +71,9 @@ public class InterviewWebSocketHandler extends TextWebSocketHandler {
                     message.getPayload(),
                     InterviewStreamRequest.class);
             String action = action(request);
-            String userId = currentUserProvider.requireUserId(request.token());
+            String userId = interviewUserProvider.requireUserId(
+                    request.token(),
+                    request.anonymousSessionId());
             validateActionRequest(action, request);
 
             sendUnchecked(session, StreamMessage.start(action));
@@ -232,6 +234,7 @@ public class InterviewWebSocketHandler extends TextWebSocketHandler {
 
     private record InterviewStreamRequest(
             String token,
+            String anonymousSessionId,
             String action,
             UUID interviewId,
             UUID questionId,

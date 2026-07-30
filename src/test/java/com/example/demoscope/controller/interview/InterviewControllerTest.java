@@ -1,7 +1,6 @@
 package com.example.demoscope.controller.interview;
 
-import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
-import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.biz.interview.InterviewUserProvider;
 import com.example.demoscope.controller.auth.AuthenticationExceptionHandler;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.domain.auth.AuthenticationServiceUnavailableException;
@@ -177,9 +176,15 @@ class InterviewControllerTest {
     }
 
     @Test
-    void missingTokenReturnsUnauthorized() throws Exception {
-        mockMvc.perform(get("/api/interviews/current"))
-                .andExpect(status().isUnauthorized());
+    void missingTokenUsesAnonymousInterviewSession() throws Exception {
+        when(service.current("anonymous:browser-session-1"))
+                .thenReturn(inProgressMain());
+
+        mockMvc.perform(get("/api/interviews/current")
+                        .header("X-Interview-Session-Id", "browser-session-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.interviewId")
+                        .value(INTERVIEW_ID.toString()));
     }
 
     @Test
@@ -193,20 +198,10 @@ class InterviewControllerTest {
     }
 
     @Test
-    void anonymousProviderAllowsInterviewWithoutToken() throws Exception {
-        InterviewService anonymousService = mock(InterviewService.class);
-        when(anonymousService.current("anonymous"))
-                .thenReturn(inProgressMain());
-        MockMvc anonymousMvc = MockMvcBuilders.standaloneSetup(
-                        new InterviewController(
-                                anonymousService,
-                                new AnonymousCurrentUserProvider("anonymous"),
-                                fixedClock()))
-                .setControllerAdvice(new AuthenticationExceptionHandler())
-                .build();
-
-        anonymousMvc.perform(get("/api/interviews/current"))
-                .andExpect(status().isOk());
+    void invalidTokenStillReturnsUnauthorized() throws Exception {
+        mockMvc.perform(get("/api/interviews/current")
+                        .header("Authorization", "Bearer invalid"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -467,7 +462,7 @@ class InterviewControllerTest {
     }
 
     private static final class HeaderUserContext
-            implements CurrentUserProvider {
+            implements InterviewUserProvider {
 
         private boolean unavailable;
 
@@ -477,8 +472,14 @@ class InterviewControllerTest {
                 throw new AuthenticationServiceUnavailableException(
                         "authentication service unavailable");
             }
-            if (!"Bearer token-123".equals(
-                    request.getHeader("Authorization"))) {
+            String token = request.getHeader("Authorization");
+            if (token == null || token.isBlank()) {
+                String sessionId = request.getHeader("X-Interview-Session-Id");
+                return sessionId == null || sessionId.isBlank()
+                        ? "anonymous"
+                        : "anonymous:" + sessionId.trim();
+            }
+            if (!"Bearer token-123".equals(token)) {
                 throw new UnauthenticatedUserException(
                         "invalid authentication token");
             }
@@ -486,10 +487,15 @@ class InterviewControllerTest {
         }
 
         @Override
-        public String requireUserId(String rawToken) {
+        public String requireUserId(String rawToken, String anonymousSessionId) {
             if (unavailable) {
                 throw new AuthenticationServiceUnavailableException(
                         "authentication service unavailable");
+            }
+            if (rawToken == null || rawToken.isBlank()) {
+                return anonymousSessionId == null || anonymousSessionId.isBlank()
+                        ? "anonymous"
+                        : "anonymous:" + anonymousSessionId.trim();
             }
             if (!"Bearer token-123".equals(rawToken)) {
                 throw new UnauthenticatedUserException(

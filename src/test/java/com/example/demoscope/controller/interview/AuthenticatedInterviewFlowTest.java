@@ -1,8 +1,8 @@
 package com.example.demoscope.controller.interview;
 
 import com.example.demoscope.testsupport.interview.MutableInterviewRepository;
-import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
+import com.example.demoscope.biz.interview.InterviewUserProvider;
 import com.example.demoscope.controller.interview.InterviewController;
 import com.example.demoscope.service.interview.InterviewService;
 import com.example.demoscope.domain.interview.InterviewAnswer;
@@ -446,7 +446,7 @@ class AuthenticatedInterviewFlowTest {
     }
 
     private static final class TokenUserContext
-            implements CurrentUserProvider {
+            implements InterviewUserProvider {
 
         @Override
         public String requireUserId(HttpServletRequest request) {
@@ -459,7 +459,7 @@ class AuthenticatedInterviewFlowTest {
         }
 
         @Override
-        public String requireUserId(String rawToken) {
+        public String requireUserId(String rawToken, String anonymousSessionId) {
             return switch (rawToken) {
                 case TOKEN -> "user-42";
                 case OTHER_TOKEN -> "user-99";
