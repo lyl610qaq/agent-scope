@@ -15,12 +15,17 @@
 - 完成 T1：生成 `workspace/falcon_index.md`。
 - 完成 T2：移动正文中 `status: obsolete` 的草稿并生成
   `workspace/archive/MANIFEST.md`，不修改其他文件。
-- 本地可通过一条命令运行，并输出指定格式的 `trace.jsonl`。
-- 在线页面可输入任务、实时查看每一步、浏览文件、重置演示工作区并查看模型用量。
+- 本地启动 Web 服务后，只通过前端页面提交任务，不提供 Agent 任务 CLI。
+- 页面可输入任务、实时查看每一步、浏览文件、重置演示工作区并查看模型用量。
+- 服务端为每次页面任务保存结构化 JSONL 轨迹，页面可以下载。
 - API Key 只保存在服务端环境变量中，README 说明滥用防护。
 
 不实现登录、用户管理、向量数据库、长期记忆、RAG、多 Agent、审批流、任务数据库，
 也不支持 PDF、Word、Excel、图片和压缩包正文解析。
+
+根据当前需求，本设计有意取消原题中的任务 CLI 和固定文件名 `trace.jsonl` 交付项，
+改为 Web 页面唯一入口和按运行 ID 下载轨迹。这是明确的范围取舍，不在实现阶段重新
+加入隐藏的命令行入口。
 
 ## 2. 技术方案
 
@@ -47,7 +52,6 @@ LangChain、LangGraph、CrewAI、OpenAI Agents SDK、Claude Agent SDK、Google A
 workspace-agent-take-home/
 ├── workspace_agent/
 │   ├── __init__.py
-│   ├── agent.py
 │   ├── loop.py
 │   ├── model.py
 │   ├── schemas.py
@@ -61,6 +65,7 @@ workspace-agent-take-home/
 │   └── styles.css
 ├── demo_workspace_seed/
 ├── workspace/
+├── traces/
 ├── tests/
 ├── .env.example
 ├── .gitignore
@@ -72,7 +77,6 @@ workspace-agent-take-home/
 
 各模块职责：
 
-- `agent.py`：CLI 入口和参数解析。
 - `loop.py`：唯一的模型—工具循环、终止判断和事件发送。
 - `model.py`：兼容模型 API 调用、Tool Call 解析和用量统计。
 - `schemas.py`：消息、Tool Call、事件和结果类型。
@@ -84,12 +88,12 @@ workspace-agent-take-home/
 
 ## 4. 通用 Agent Loop
 
-CLI 与 Web 共用同一个 `AgentRunner`：
+WebSocket 请求调用唯一的 `AgentRunner`：
 
 1. 创建系统策略和用户任务消息。
 2. 调用模型，并提供全部通用工具 JSON Schema。
 3. 若模型返回 Tool Call，按顺序执行工具。
-4. 将有界的结构化工具结果加入对话，并写入 `trace.jsonl`。
+4. 将有界的结构化工具结果加入对话，并写入本次运行的 JSONL 轨迹。
 5. 将步骤事件实时发送给 WebSocket 客户端。
 6. 模型返回无 Tool Call 的最终文本时结束。
 
@@ -98,7 +102,7 @@ CLI 与 Web 共用同一个 `AgentRunner`：
 
 终止与恢复规则：
 
-- 默认最多 30 次模型调用，允许通过 CLI 参数下调。
+- 默认最多 30 次模型调用，允许通过服务端环境变量下调。
 - 连续 3 次出现完全相同的 Tool Call 时停止并报告循环错误。
 - 模型空响应或暂时性网络错误最多重试 2 次，使用短退避。
 - Tool 参数错误、文件冲突或路径拒绝作为 Tool Result 返回，让模型有机会修正。
@@ -158,7 +162,7 @@ T2 由模型列出 `drafts/`、逐个读取正文，以正文状态而不是文�
 
 所有工具先经过同一个 `WorkspaceGuard`：
 
-- Workspace 根目录由 CLI `--workspace` 或服务端配置决定，模型不能修改。
+- Workspace 根目录由服务端 `WORKSPACE_ROOT` 配置决定，浏览器和模型都不能修改。
 - 只接受相对路径；拒绝绝对路径、空字节和任何 `..` 路径段。
 - 解析后的路径必须仍位于 Workspace 根目录。
 - 拒绝符号链接和 Windows 目录联接路径，避免跳出 Workspace。
@@ -177,14 +181,15 @@ T2 由模型列出 `drafts/`、逐个读取正文，以正文状态而不是文�
 
 ## 7. Trace 与实时事件
 
-每次工具执行都向运行目录下的 `trace.jsonl` 追加一行，至少包含题目指定字段：
+每次工具执行都向服务端 `traces/<run_id>.jsonl` 追加一行，至少包含：
 
 ```json
 {"step":1,"tool":"search_files","args":{"query":"Project Falcon","path":"."},"result_summary":"3 matches, has_more=false"}
 ```
 
 可以额外记录 `run_id`、时间、耗时和状态，但不能记录 API Key 或整份敏感文件内容。
-CLI 默认覆盖本次运行的 trace；可通过 `--trace` 指定其他路径。
+页面提供“下载轨迹”按钮，从受控接口下载当前运行对应的 JSONL 文件；客户端不能传入
+任意服务端文件路径。
 
 WebSocket 发送以下事件：
 
@@ -205,11 +210,16 @@ WebSocket 发送以下事件：
 首屏就是可用工具，不做营销页。桌面布局分为三栏：
 
 - 左侧：Workspace 文件树、刷新和重置。
-- 中间：自然语言任务输入、运行按钮、最终回复和状态。
+- 中间：自然语言任务输入、运行按钮、最终回复、状态和文件内容查看器。
 - 右侧：按时间追加的 Agent 步骤、工具参数和结果摘要。
 
-顶部显示模型名、LLM 调用次数和 Token 用量。点击文件在中间区域查看只读内容。
-移动端用三个标签页切换“任务 / 步骤 / 文件”。运行中禁用重复提交，重置前需要确认。
+顶部显示模型名、LLM 调用次数、Token 用量和下载轨迹按钮。点击文件在中间区域查看
+只读内容。移动端用三个标签页切换“任务 / 步骤 / 文件”。运行中禁用重复提交，重置
+前需要确认。
+
+前端由 FastAPI 同源提供，不需要单独的 Node.js 构建或部署。打开 `/` 即进入操作页；
+页面通过 REST 获取文件树和内容，通过 `/ws/agent` WebSocket 提交任务并接收实时事件。
+后端不提供从 Shell 直接提交自然语言任务的命令行入口。
 
 ## 9. API Key 与滥用防护
 
@@ -242,13 +252,14 @@ API。测试分为：
 
 完成定义：
 
-1. `python -m workspace_agent.agent --workspace ./workspace --task "..."` 可本地运行。
-2. 每次运行生成符合题目结构的 `trace.jsonl`。
-3. 两个端到端任务和安全测试通过。
-4. 在线页面可完成输入、步骤跟踪、文件浏览、重置和用量展示。
-5. `README.md` 包含本地运行、环境变量、Railway 部署、架构、安全和滥用防护。
-6. `NOTES.md` 说明循环/终止、上下文策略、关键取舍及一个已知未实现项。
-7. Docker 镜像以非 root 用户运行，`/health` 返回成功。
+1. 启动 FastAPI 后，访问 `/` 可以直接输入自然语言并运行 Agent。
+2. 项目不存在用于提交 Agent 任务的 CLI；Web 页面是唯一用户入口。
+3. 每次页面运行生成可在页面下载的 `traces/<run_id>.jsonl`。
+4. 两个端到端任务和安全测试通过。
+5. 在线页面可完成输入、步骤跟踪、文件浏览、重置、轨迹下载和用量展示。
+6. `README.md` 包含 Web 服务启动、环境变量、Railway 部署、架构、安全和滥用防护。
+7. `NOTES.md` 说明循环/终止、上下文策略、关键取舍及一个已知未实现项。
+8. Docker 镜像以非 root 用户运行，`/health` 返回成功。
 
 ## 11. 取舍
 
