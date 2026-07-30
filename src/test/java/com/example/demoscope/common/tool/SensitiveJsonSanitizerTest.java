@@ -451,6 +451,43 @@ class SensitiveJsonSanitizerTest {
     }
 
     @Test
+    void sanitizesRepeatedlyEscapedDoubleQuotedValues() {
+        assertRepeatedlyEscapedQuoteLevels("password", '"');
+    }
+
+    @Test
+    void sanitizesRepeatedlyEscapedSingleQuotedValues() {
+        assertRepeatedlyEscapedQuoteLevels("token", '\'');
+    }
+
+    @Test
+    void consumesAmbiguousEscapedOpeningsToTheBoundedEnd() {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        for (char quote : new char[] {'"', '\''}) {
+            for (int backslashCount : new int[] {2, 4, 5, 6}) {
+                String input = "password="
+                        + "\\".repeat(backslashCount)
+                        + quote
+                        + "SECRET_A,SECRET_B"
+                        + quote
+                        + ", safe=VISIBLE";
+
+                String sanitized = sanitizer.sanitizePlainText(input);
+
+                assertThat(sanitized)
+                        .as("quote %s, opening backslashes %s",
+                                quote, backslashCount)
+                        .contains("[REDACTED]")
+                        .doesNotContain(
+                                "SECRET_A",
+                                "SECRET_B",
+                                "safe=VISIBLE");
+            }
+        }
+    }
+
+    @Test
     void consumesUnclosedEscapedDoubleQuotedValueToTheBoundedEnd() {
         SensitiveJsonSanitizer sanitizer =
                 new SensitiveJsonSanitizer(OBJECT_MAPPER);
@@ -526,6 +563,30 @@ class SensitiveJsonSanitizerTest {
                         .as("backslash count %s remains value content", backslashCount)
                         .doesNotContain("AFTER_CANDIDATE");
             }
+        }
+    }
+
+    private static void assertRepeatedlyEscapedQuoteLevels(
+            String key,
+            char quote) {
+        SensitiveJsonSanitizer sanitizer =
+                new SensitiveJsonSanitizer(OBJECT_MAPPER);
+        for (int depth = 0; depth <= 3; depth++) {
+            int backslashCount = (1 << depth) - 1;
+            String input = key + "="
+                    + "\\".repeat(backslashCount)
+                    + quote
+                    + "SECRET_A,SECRET_B;{SECRET_C}[value]"
+                    + "\\".repeat(backslashCount)
+                    + quote
+                    + ", safe=VISIBLE";
+
+            String sanitized = sanitizer.sanitizePlainText(input);
+
+            assertThat(sanitized)
+                    .as("escape depth %s", depth)
+                    .contains("[REDACTED]", "safe=VISIBLE")
+                    .doesNotContain("SECRET_A", "SECRET_B", "SECRET_C");
         }
     }
 }

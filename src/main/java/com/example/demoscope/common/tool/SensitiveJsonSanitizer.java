@@ -269,13 +269,19 @@ public final class SensitiveJsonSanitizer {
         if (isQuote(first)) {
             return quotedValueEnd(value, start + 1, first);
         }
-        if (first == '\\'
-                && start + 1 < value.length()
-                && isQuote(value.charAt(start + 1))) {
+        int openingBackslashes = consecutiveBackslashesAt(value, start);
+        int openingQuote = start + openingBackslashes;
+        if (openingBackslashes > 0
+                && openingQuote < value.length()
+                && isQuote(value.charAt(openingQuote))) {
+            if (!isRepeatedEscapeLevel(openingBackslashes)) {
+                return value.length();
+            }
             return escapedQuotedValueEnd(
                     value,
-                    start + 2,
-                    value.charAt(start + 1));
+                    openingQuote + 1,
+                    value.charAt(openingQuote),
+                    openingBackslashes);
         }
 
         int credentialEnd = authorizationCredentialEndAt(value, start);
@@ -311,7 +317,9 @@ public final class SensitiveJsonSanitizer {
     private int escapedQuotedValueEnd(
             String value,
             int start,
-            char quote) {
+            char quote,
+            int openingBackslashes) {
+        int escapePeriod = 2 * (openingBackslashes + 1);
         int consecutiveBackslashes = 0;
         for (int cursor = start; cursor < value.length(); cursor++) {
             char current = value.charAt(cursor);
@@ -319,12 +327,26 @@ public final class SensitiveJsonSanitizer {
                 consecutiveBackslashes++;
                 continue;
             }
-            if (current == quote && consecutiveBackslashes % 4 == 1) {
+            if (current == quote
+                    && consecutiveBackslashes % escapePeriod
+                    == openingBackslashes) {
                 return cursor + 1;
             }
             consecutiveBackslashes = 0;
         }
         return value.length();
+    }
+
+    private int consecutiveBackslashesAt(String value, int start) {
+        int cursor = start;
+        while (cursor < value.length() && value.charAt(cursor) == '\\') {
+            cursor++;
+        }
+        return cursor - start;
+    }
+
+    private boolean isRepeatedEscapeLevel(int backslashCount) {
+        return (backslashCount & (backslashCount + 1)) == 0;
     }
 
     private int authorizationCredentialEndAt(String value, int start) {

@@ -1046,9 +1046,11 @@ class ToolCallingModelServiceTest {
 
     @Test
     void redactsEscapedQuotedRuntimeFailureAcrossServiceOutputs() {
-        String failureMessage = "tool failed password=\\\"SECRET_A"
+        String failureMessage = "tool failed password="
                 + "\\".repeat(3)
-                + "\"SECRET_B,SECRET_C\\\"";
+                + "\"SECRET_A,SECRET_B;{SECRET_C}[value]"
+                + "\\".repeat(3)
+                + "\"";
         FakeModel model = new FakeModel();
         model.enqueueComplete(new OpenAiChatCompletion(
                 "response-1",
@@ -1118,9 +1120,11 @@ class ToolCallingModelServiceTest {
 
     @Test
     void redactsEscapedQuotedUncheckedIoWhilePreservingInterruptionEffects() {
-        String failureMessage = "socket failed password=\\\"SECRET_A"
+        String failureMessage = "socket failed password="
                 + "\\".repeat(3)
-                + "\"SECRET_B,SECRET_C\\\"";
+                + "\"SECRET_A,SECRET_B;{SECRET_C}[value]"
+                + "\\".repeat(3)
+                + "\"";
         FakeModel model = new FakeModel();
         model.enqueueComplete(new OpenAiChatCompletion(
                 "response-1",
