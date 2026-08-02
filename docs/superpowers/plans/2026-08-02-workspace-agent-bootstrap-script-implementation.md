@@ -48,7 +48,9 @@ Require-Match "CMD initialization" '(?im)^@echo off\s*$'
 Require-Match "drive-aware project change" '(?im)^cd /d "%PROJECT_DIR%"'
 Require-Match "Python 3.12 or newer validation" 'sys\.version_info\s*>=\s*\(3,\s*12\)'
 Require-Match "local Python 3.13 discovery" 'Python313\\python\.exe'
+Require-Match "local Python 3.12 discovery" 'Python312\\python\.exe'
 Require-Match "py launcher fallback" 'py -3\.13'
+Require-Match "py launcher 3.12 fallback" 'py -3\.12'
 Require-Match "direct virtual-environment Python" '\.venv\\Scripts\\python\.exe'
 Require-Match "dependency installation fallback" 'pip install -e \.'
 Require-Match "guarded env creation" '(?im)^if not exist "\.env" \('
@@ -163,11 +165,13 @@ exit /b %SERVER_EXIT%
 set "BASE_PY="
 set "BASE_PY_ARGS="
 
-for %%V in (313 312) do (
-    if exist "%LocalAppData%\Programs\Python\Python%%V\python.exe" (
-        set "BASE_PY=%LocalAppData%\Programs\Python\Python%%V\python.exe"
-        goto :validate_python
-    )
+if exist "%LocalAppData%\Programs\Python\Python313\python.exe" (
+    set "BASE_PY=%LocalAppData%\Programs\Python\Python313\python.exe"
+    goto :validate_python
+)
+if exist "%LocalAppData%\Programs\Python\Python312\python.exe" (
+    set "BASE_PY=%LocalAppData%\Programs\Python\Python312\python.exe"
+    goto :validate_python
 )
 
 where py >nul 2>&1
