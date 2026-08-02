@@ -17,11 +17,11 @@ The script owns local environment preparation and application startup only. It d
 5. Verify that the virtual environment can import the application runtime dependencies. Run `pip install -e .` only when the imports are unavailable. A failed environment creation or dependency installation stops the script immediately.
 6. If `.env` is absent, copy `.env.example` once. Never overwrite an existing `.env`.
 7. Read `ALLOWED_ORIGIN` from `.env` and use it as the browser URL. Fall back to `http://127.0.0.1:8000` when the setting is absent. This keeps the browser Origin equal to the server allowlist and prevents WebSocket 403 responses caused by mixing `localhost` and `127.0.0.1`.
-8. Start one Uvicorn process on `127.0.0.1:8000`. A background readiness watcher opens the browser only after the HTTP endpoint responds. Uvicorn remains in the visible console so logs and `Ctrl+C` are available.
+8. Check port 8000 with CMD-native `netstat`, open the configured browser URL, and start one Uvicorn process on `127.0.0.1:8000`. Uvicorn remains in the visible console so logs and `Ctrl+C` are available. The launcher must not use hidden PowerShell or `Invoke-WebRequest`, because that pattern is blocked when executed on the target machine.
 
 ## Existing-Service Behavior
 
-Before starting Uvicorn, the script checks whether the configured page already responds. If it does, the script opens that page and exits successfully instead of creating a second process or producing a port-conflict error.
+Before starting Uvicorn, the script checks whether port 8000 already has a listening process. If it does, the script opens the configured page and exits successfully instead of creating a second process or producing a port-conflict error.
 
 ## Error Handling
 
@@ -33,4 +33,4 @@ Repeated launches reuse the existing virtual environment, dependencies, and `.en
 
 ## Verification
 
-An automated static contract test will first be run against the current broken script and must fail. It will assert CMD-compatible commands, Python version checks, guarded `.env` creation, direct virtual-environment Python usage, error handling, and Origin-aware startup. After implementation, the same test must pass. A safe preflight execution will then validate the script without starting another long-running server.
+An automated static contract test will first be run against the current broken script and must fail. It will assert CMD-compatible commands, Python version checks, guarded `.env` creation, direct virtual-environment Python usage, error handling, Origin-aware startup, CRLF line endings, and the absence of hidden PowerShell network probes. After implementation, the same test must pass. A safe preflight execution will then validate the script without starting another long-running server.

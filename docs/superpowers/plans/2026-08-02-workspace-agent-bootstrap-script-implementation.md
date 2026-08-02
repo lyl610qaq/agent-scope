@@ -4,7 +4,7 @@
 
 **Goal:** Replace the broken desktop batch file with one repeatable Windows launcher that prepares and starts the local Workspace Agent without downloading Python or overwriting user configuration.
 
-**Architecture:** A single CMD-compatible `agent.bat` owns preflight checks, Python discovery, virtual-environment preparation, configuration preservation, readiness polling, and Uvicorn startup. A PowerShell contract test inspects the batch file as text so the current failure can be observed before implementation and the required safety properties can be checked afterward.
+**Architecture:** A single CMD-compatible `agent.bat` owns preflight checks, Python discovery, virtual-environment preparation, configuration preservation, port detection, browser opening, and Uvicorn startup. A PowerShell contract test inspects the batch file as text so the current failure can be observed before implementation and the required safety properties can be checked afterward. The batch file itself uses no PowerShell process and is stored with CRLF line endings.
 
 **Tech Stack:** Windows CMD batch, Windows PowerShell 5.1, Python 3.12+, Uvicorn
 
@@ -13,7 +13,8 @@
 ## File Structure
 
 - Create `scripts/test-agent-bootstrap.ps1`: reusable static contract test for the desktop batch file.
-- Modify `C:\Users\13211\Desktop\agent.bat`: user-facing first-run and repeat-run launcher.
+- Create `scripts/agent.bat`: versioned and tested launcher source.
+- Modify `C:\Users\13211\Desktop\agent.bat`: installed copy of the user-facing launcher.
 
 ### Task 1: Capture the Broken Launcher Contract
 
@@ -30,6 +31,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $content = Get-Content -Raw -LiteralPath $ScriptPath
+$bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $ScriptPath))
 $failures = [System.Collections.Generic.List[string]]::new()
 
 function Require-Match([string]$Description, [string]$Pattern) {
@@ -58,9 +60,17 @@ Require-Match "Origin-aware URL" 'ALLOWED_ORIGIN='
 Require-Match "safe check mode" '--check'
 Require-Match "error-level handling" '(?i)if errorlevel 1'
 Require-Match "Uvicorn entry point" 'workspace_agent\.web:app --host 127\.0\.0\.1 --port 8000'
-Require-Match "readiness probe" 'Invoke-WebRequest'
+Require-Match "existing port check" 'netstat -ano'
+Require-Match "browser launch" 'start "" "%APP_URL%"'
 Forbid-Match "PowerShell activation inside CMD" 'Activate\.ps1'
 Forbid-Match "unqualified PowerShell copy cmdlet" '(?im)^\s*Copy-Item\b'
+Forbid-Match "PowerShell process" '(?i)powershell(?:\.exe)?'
+Forbid-Match "hidden process window" '(?i)-WindowStyle\s+Hidden'
+Forbid-Match "network probe that triggers local execution blocking" '(?i)Invoke-WebRequest'
+
+if ([Text.Encoding]::UTF8.GetString($bytes) -match "(?<!`r)`n") {
+    $failures.Add("Invalid: batch file must use CRLF line endings")
+}
 
 if ($failures.Count -gt 0) {
     throw ($failures -join [Environment]::NewLine)
@@ -143,7 +153,7 @@ if "%CHECK_ONLY%"=="1" (
     exit /b 0
 )
 
-powershell.exe -NoProfile -Command "try { Invoke-WebRequest -Uri '%APP_URL%' -UseBasicParsing -TimeoutSec 2 ^| Out-Null; exit 0 } catch { exit 1 }" >nul 2>&1
+netstat -ano | findstr /R /C:":8000 .*LISTENING" >nul
 if not errorlevel 1 (
     echo 服务已在运行，正在打开 %APP_URL%
     start "" "%APP_URL%"
@@ -151,7 +161,7 @@ if not errorlevel 1 (
 )
 
 echo [5/5] 正在启动 Workspace Agent：%APP_URL%
-start "" powershell.exe -NoProfile -WindowStyle Hidden -Command "$url='%APP_URL%'; $deadline=(Get-Date).AddSeconds(60); while ((Get-Date) -lt $deadline) { try { Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2 ^| Out-Null; Start-Process $url; exit 0 } catch { Start-Sleep -Milliseconds 500 } }"
+start "" "%APP_URL%"
 "%VENV_PY%" -m uvicorn workspace_agent.web:app --host 127.0.0.1 --port 8000
 set "SERVER_EXIT=%ERRORLEVEL%"
 if not "%SERVER_EXIT%"=="0" (
