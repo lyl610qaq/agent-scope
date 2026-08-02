@@ -4,6 +4,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $content = Get-Content -Raw -LiteralPath $ScriptPath
+$bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $ScriptPath))
 $failures = [System.Collections.Generic.List[string]]::new()
 
 function Require-Match([string]$Description, [string]$Pattern) {
@@ -32,9 +33,17 @@ Require-Match "Origin-aware URL" 'ALLOWED_ORIGIN='
 Require-Match "safe check mode" '--check'
 Require-Match "error-level handling" '(?i)if errorlevel 1'
 Require-Match "Uvicorn entry point" 'workspace_agent\.web:app --host 127\.0\.0\.1 --port 8000'
-Require-Match "readiness probe" 'Invoke-WebRequest'
+Require-Match "existing port check" 'netstat -ano'
+Require-Match "browser launch" 'start "" "%APP_URL%"'
 Forbid-Match "PowerShell activation inside CMD" 'Activate\.ps1'
 Forbid-Match "unqualified PowerShell copy cmdlet" '(?im)^\s*Copy-Item\b'
+Forbid-Match "PowerShell process" '(?i)powershell(?:\.exe)?'
+Forbid-Match "hidden process window" '(?i)-WindowStyle\s+Hidden'
+Forbid-Match "network probe that triggers local execution blocking" '(?i)Invoke-WebRequest'
+
+if ([Text.Encoding]::UTF8.GetString($bytes) -match "(?<!`r)`n") {
+    $failures.Add("Invalid: batch file must use CRLF line endings")
+}
 
 if ($failures.Count -gt 0) {
     throw ($failures -join [Environment]::NewLine)
