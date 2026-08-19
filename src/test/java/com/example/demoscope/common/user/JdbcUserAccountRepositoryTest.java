@@ -39,7 +39,7 @@ class JdbcUserAccountRepositoryTest {
     }
 
     @Test
-    void accountLookupMatchesUsernameOrPhone() {
+    void phoneAccountLookupOnlyMatchesPhoneColumn() {
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of(user()));
 
@@ -47,10 +47,23 @@ class JdbcUserAccountRepositoryTest {
 
         assertEquals(user(), result.orElseThrow());
         verify(jdbc).query(
-                contains("where username = ? or phone = ?"),
+                contains("where phone = ?"),
                 any(RowMapper.class),
-                eq("13800138000"),
                 eq("13800138000"));
+    }
+
+    @Test
+    void usernameAccountLookupOnlyMatchesUsernameColumn() {
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(user()));
+
+        Optional<UserAccount> result = repository.findByAccount("zhangsan");
+
+        assertEquals(user(), result.orElseThrow());
+        verify(jdbc).query(
+                contains("where username = ?"),
+                any(RowMapper.class),
+                eq("zhangsan"));
     }
 
     @Test

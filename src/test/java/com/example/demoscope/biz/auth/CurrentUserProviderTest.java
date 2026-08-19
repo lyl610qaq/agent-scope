@@ -10,7 +10,9 @@ import static org.mockito.Mockito.when;
 import com.example.demoscope.domain.auth.AuthenticationServiceUnavailableException;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
 import com.example.demoscope.domain.user.SessionTokenService;
+import com.example.demoscope.domain.user.UserSecurityEventRecorder;
 import com.example.demoscope.domain.user.UserSessionStore;
+import com.example.demoscope.constant.user.UserAuthErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
 import java.util.Optional;
@@ -23,17 +25,20 @@ class CurrentUserProviderTest {
 
     private SessionTokenService tokenService;
     private UserSessionStore sessionStore;
+    private UserSecurityEventRecorder recorder;
     private LocalCurrentUserProvider provider;
 
     @BeforeEach
     void setUp() {
         tokenService = mock(SessionTokenService.class);
         sessionStore = mock(UserSessionStore.class);
+        recorder = mock(UserSecurityEventRecorder.class);
         provider = new LocalCurrentUserProvider(
                 new BearerTokenExtractor("Authorization"),
                 tokenService,
                 sessionStore,
-                TTL);
+                TTL,
+                recorder);
     }
 
     @Test
@@ -56,6 +61,7 @@ class CurrentUserProviderTest {
         assertEquals("user-1", provider.requireUserId("Bearer token-1"));
 
         verify(sessionStore).findUserIdAndRefresh("digest-1", TTL);
+        verify(recorder).record("AUTHENTICATE", "SUCCESS", "user-1", null);
     }
 
     @Test
@@ -77,6 +83,11 @@ class CurrentUserProviderTest {
         assertThrows(
                 UnauthenticatedUserException.class,
                 () -> provider.requireUserId("Bearer invalid"));
+        verify(recorder).record(
+                "AUTHENTICATE",
+                "FAILED",
+                null,
+                UserAuthErrorCode.AUTH_INVALID_TOKEN);
 
         when(tokenService.digest("valid-looking-token")).thenReturn("digest-2");
         when(sessionStore.findUserIdAndRefresh("digest-2", TTL))
@@ -84,6 +95,11 @@ class CurrentUserProviderTest {
         assertThrows(
                 AuthenticationServiceUnavailableException.class,
                 () -> provider.requireUserId("valid-looking-token"));
+        verify(recorder).record(
+                "AUTHENTICATE",
+                "FAILED",
+                null,
+                UserAuthErrorCode.USER_SERVICE_UNAVAILABLE);
     }
 
     @Test
@@ -93,5 +109,10 @@ class CurrentUserProviderTest {
                 () -> provider.requireUserId("  "));
 
         verifyNoInteractions(tokenService, sessionStore);
+        verify(recorder).record(
+                "AUTHENTICATE",
+                "FAILED",
+                null,
+                UserAuthErrorCode.AUTH_INVALID_TOKEN);
     }
 }

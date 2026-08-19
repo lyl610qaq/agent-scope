@@ -7,9 +7,6 @@ import com.example.demoscope.biz.user.UserLogoutBiz;
 import com.example.demoscope.biz.user.UserRegistrationBiz;
 import com.example.demoscope.common.user.JdbcUserAccountRepository;
 import com.example.demoscope.common.user.RedisLoginFailureStore;
-import com.example.demoscope.common.user.RedissonUserSessionStore;
-import com.example.demoscope.common.user.SecureSessionTokenService;
-import com.example.demoscope.common.user.Slf4jUserSecurityEventRecorder;
 import com.example.demoscope.common.user.SpringPasswordHasher;
 import com.example.demoscope.config.auth.AuthProperties;
 import com.example.demoscope.domain.user.LoginFailureStore;
@@ -67,22 +64,6 @@ public class UserManagementConfig {
     }
 
     @Bean
-    @ConditionalOnMissingBean(SessionTokenService.class)
-    SessionTokenService sessionTokenService() {
-        return new SecureSessionTokenService();
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(UserSessionStore.class)
-    UserSessionStore userSessionStore(
-            RedissonClient redisson,
-            AuthProperties properties) {
-        return new RedissonUserSessionStore(
-                redisson,
-                properties.getRedisKeyPrefix());
-    }
-
-    @Bean
     @ConditionalOnMissingBean(LoginFailureStore.class)
     LoginFailureStore loginFailureStore(
             RedissonClient redisson,
@@ -105,12 +86,6 @@ public class UserManagementConfig {
     @Bean
     UserInputNormalizer userInputNormalizer() {
         return new UserInputNormalizer();
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(UserSecurityEventRecorder.class)
-    UserSecurityEventRecorder userSecurityEventRecorder() {
-        return new Slf4jUserSecurityEventRecorder();
     }
 
     @Bean

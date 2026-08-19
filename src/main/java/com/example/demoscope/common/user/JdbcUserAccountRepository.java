@@ -9,6 +9,7 @@ import java.sql.Timestamp;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.RowMapper;
@@ -20,6 +21,7 @@ public final class JdbcUserAccountRepository
             id, username, phone, password_hash, nickname,
             status, created_at, updated_at
             """;
+    private static final Pattern PHONE = Pattern.compile("^1[3-9]\\d{9}$");
 
     private static final RowMapper<UserAccount> ROW_MAPPER = (rs, rowNum) ->
             new UserAccount(
@@ -41,12 +43,14 @@ public final class JdbcUserAccountRepository
     @Override
     public Optional<UserAccount> findByAccount(String normalizedAccount) {
         try {
+            String accountColumn = PHONE.matcher(normalizedAccount).matches()
+                    ? "phone"
+                    : "username";
             List<UserAccount> users = jdbc.query(
                     "select " + SELECT_COLUMNS
                             + " from app_user"
-                            + " where username = ? or phone = ?",
+                            + " where " + accountColumn + " = ?",
                     ROW_MAPPER,
-                    normalizedAccount,
                     normalizedAccount);
             return users.stream().findFirst();
         } catch (DataAccessException exception) {

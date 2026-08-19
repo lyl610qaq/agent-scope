@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -27,6 +28,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 class UserLoginBizTest {
 
@@ -74,9 +76,12 @@ class UserLoginBizTest {
 
         LoginResult result = biz.login(" ZhangSan ", "secret123", "127.0.0.1");
 
-        verify(sessionStore).create(
+        InOrder order = inOrder(limiter, tokenService, sessionStore);
+        order.verify(limiter).acquire("zhangsan", "127.0.0.1");
+        order.verify(limiter).clear("zhangsan", "127.0.0.1");
+        order.verify(tokenService).generate();
+        order.verify(sessionStore).create(
                 user.id().toString(), "digest-1", NOW, TTL);
-        verify(limiter).clear("zhangsan", "127.0.0.1");
         assertEquals("raw-token", result.token().rawToken());
         assertEquals(TTL, result.ttl());
         verify(recorder).record(
@@ -106,7 +111,7 @@ class UserLoginBizTest {
                 () -> biz.login("nobody", "secret123", "127.0.0.1"));
 
         verify(passwordHasher).matches("secret123", DUMMY_HASH);
-        verify(limiter).recordFailure("nobody", "127.0.0.1");
+        verify(limiter).acquire("nobody", "127.0.0.1");
         assertEquals(UserAuthErrorCode.AUTH_INVALID_CREDENTIALS, exception.code());
         assertEquals("invalid account or password", exception.getMessage());
     }
@@ -121,7 +126,7 @@ class UserLoginBizTest {
                 () -> biz.login("zhangsan", "secret123", "127.0.0.1"));
 
         verify(passwordHasher).matches("secret123", disabled.passwordHash());
-        verify(limiter).recordFailure("zhangsan", "127.0.0.1");
+        verify(limiter).acquire("zhangsan", "127.0.0.1");
         assertEquals(UserAuthErrorCode.AUTH_INVALID_CREDENTIALS, exception.code());
     }
 
@@ -131,13 +136,48 @@ class UserLoginBizTest {
                 UserAuthErrorCode.AUTH_LOGIN_RATE_LIMITED,
                 "too many login attempts");
         org.mockito.Mockito.doThrow(limited)
-                .when(limiter).check("zhangsan", "127.0.0.1");
+                .when(limiter).acquire("zhangsan", "127.0.0.1");
 
         assertThrows(
                 UserAuthException.class,
                 () -> biz.login("zhangsan", "secret123", "127.0.0.1"));
 
         verifyNoInteractions(repository);
+        verify(tokenService, never()).generate();
+    }
+
+    @Test
+    void failureCounterMustClearBeforeSessionIsCreated() {
+        UserAccount user = user(UserStatus.ACTIVE);
+        when(repository.findByAccount("zhangsan")).thenReturn(Optional.of(user));
+        when(passwordHasher.matches("secret123", user.passwordHash()))
+                .thenReturn(true);
+        org.mockito.Mockito.doThrow(new IllegalStateException("redis down"))
+                .when(limiter).clear("zhangsan", "127.0.0.1");
+
+        UserAuthException exception = assertThrows(
+                UserAuthException.class,
+                () -> biz.login("zhangsan", "secret123", "127.0.0.1"));
+
+        assertEquals(UserAuthErrorCode.USER_SERVICE_UNAVAILABLE, exception.code());
+        verify(tokenService, never()).generate();
+        verifyNoInteractions(sessionStore);
+        verify(limiter).rollback("zhangsan", "127.0.0.1");
+    }
+
+    @Test
+    void databaseFailureRollsBackReservedAttempt() {
+        when(repository.findByAccount("zhangsan"))
+                .thenThrow(new UserAuthException(
+                        UserAuthErrorCode.USER_SERVICE_UNAVAILABLE,
+                        "user service unavailable"));
+
+        UserAuthException exception = assertThrows(
+                UserAuthException.class,
+                () -> biz.login("zhangsan", "secret123", "127.0.0.1"));
+
+        assertEquals(UserAuthErrorCode.USER_SERVICE_UNAVAILABLE, exception.code());
+        verify(limiter).rollback("zhangsan", "127.0.0.1");
         verify(tokenService, never()).generate();
     }
 

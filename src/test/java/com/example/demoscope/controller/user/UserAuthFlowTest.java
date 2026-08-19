@@ -122,8 +122,10 @@ class UserAuthFlowTest {
                                 }
                                 """))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.userId").isNotEmpty())
                 .andExpect(jsonPath("$.username").value("zhangsan"))
                 .andExpect(jsonPath("$.phone").value("138****8000"))
+                .andExpect(jsonPath("$.createdAt").value(CLOCK.instant().toString()))
                 .andExpect(jsonPath("$.passwordHash").doesNotExist());
 
         String first = loginAndGetToken("zhangsan");
@@ -251,13 +253,15 @@ class UserAuthFlowTest {
         private final Map<String, Integer> failures = new ConcurrentHashMap<>();
 
         @Override
-        public int failures(String key) {
-            return failures.getOrDefault(key, 0);
+        public int increment(String key, Duration window) {
+            return failures.merge(key, 1, Integer::sum);
         }
 
         @Override
-        public int increment(String key, Duration window) {
-            return failures.merge(key, 1, Integer::sum);
+        public void decrement(String key) {
+            failures.computeIfPresent(
+                    key,
+                    (ignored, count) -> count <= 1 ? null : count - 1);
         }
 
         @Override

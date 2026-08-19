@@ -32,6 +32,15 @@ class UserInputNormalizerTest {
     }
 
     @Test
+    void rejectsPhoneNumberAsUsername() {
+        UserAuthException exception = assertThrows(
+                UserAuthException.class,
+                () -> normalizer.username("13800138000"));
+
+        assertEquals(UserAuthErrorCode.USER_INVALID_REQUEST, exception.code());
+    }
+
+    @Test
     void rejectsPasswordOutsideCharacterRange() {
         assertThrows(UserAuthException.class, () -> normalizer.password("short"));
         assertThrows(

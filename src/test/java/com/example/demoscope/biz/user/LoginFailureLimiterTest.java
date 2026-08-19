@@ -32,11 +32,11 @@ class LoginFailureLimiterTest {
 
     @Test
     void sixthAttemptInsideWindowIsRateLimited() {
-        when(store.failures(anyString())).thenReturn(5);
+        when(store.increment(anyString(), eq(WINDOW))).thenReturn(6);
 
         UserAuthException exception = assertThrows(
                 UserAuthException.class,
-                () -> limiter.check("zhangsan", "127.0.0.1"));
+                () -> limiter.acquire("zhangsan", "127.0.0.1"));
 
         assertEquals(
                 UserAuthErrorCode.AUTH_LOGIN_RATE_LIMITED,
@@ -45,7 +45,7 @@ class LoginFailureLimiterTest {
 
     @Test
     void accountAndIpAreHashedBeforeStorage() {
-        limiter.recordFailure("zhangsan", "127.0.0.1");
+        limiter.acquire("zhangsan", "127.0.0.1");
 
         ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
         verify(store).increment(key.capture(), eq(WINDOW));
@@ -59,5 +59,12 @@ class LoginFailureLimiterTest {
         limiter.clear("zhangsan", "127.0.0.1");
 
         verify(store).clear(anyString());
+    }
+
+    @Test
+    void infrastructureFailureRollsBackOnlyReservedAttempt() {
+        limiter.rollback("zhangsan", "127.0.0.1");
+
+        verify(store).decrement(anyString());
     }
 }

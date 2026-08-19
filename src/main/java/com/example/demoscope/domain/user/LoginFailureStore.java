@@ -4,9 +4,9 @@ import java.time.Duration;
 
 public interface LoginFailureStore {
 
-    int failures(String key);
-
     int increment(String key, Duration window);
+
+    void decrement(String key);
 
     void clear(String key);
 }

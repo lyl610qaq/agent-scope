@@ -12,10 +12,14 @@ import org.redisson.api.RLock;
 import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.util.StringUtils;
 
 public final class RedissonUserSessionStore implements UserSessionStore {
 
+    private static final Logger log =
+            LoggerFactory.getLogger(RedissonUserSessionStore.class);
     private static final long LOCK_WAIT_SECONDS = 5;
     private static final long LOCK_LEASE_SECONDS = 10;
 
@@ -49,7 +53,8 @@ public final class RedissonUserSessionStore implements UserSessionStore {
                 List.of(sessionKey(tokenDigest), userSessionsKey(userId)),
                 userId,
                 ttl.toMillis(),
-                tokenDigest));
+                tokenDigest,
+                Long.toString(createdAt.toEpochMilli())));
     }
 
     @Override
@@ -64,7 +69,8 @@ public final class RedissonUserSessionStore implements UserSessionStore {
                     RScript.ReturnType.VALUE,
                     List.of(sessionKey(tokenDigest)),
                     ttl.toMillis(),
-                    prefix + ":user-sessions:");
+                    prefix + ":user-sessions:",
+                    tokenDigest);
             return Optional.ofNullable(userId).map(String::valueOf);
         } catch (RuntimeException exception) {
             throw unavailable(exception);
@@ -105,9 +111,21 @@ public final class RedissonUserSessionStore implements UserSessionStore {
         } catch (RuntimeException exception) {
             throw unavailable(exception);
         } finally {
-            if (acquired && lock.isHeldByCurrentThread()) {
+            if (acquired) {
+                releaseLock(lock);
+            }
+        }
+    }
+
+    private void releaseLock(RLock lock) {
+        try {
+            if (lock.isHeldByCurrentThread()) {
                 lock.unlock();
             }
+        } catch (RuntimeException exception) {
+            log.warn(
+                    "Redis user session lock release failed; lease will expire",
+                    exception);
         }
     }
 

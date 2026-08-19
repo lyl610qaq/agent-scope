@@ -1,10 +1,13 @@
 package com.example.demoscope.common.user;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -60,7 +63,8 @@ class RedissonUserSessionStoreTest {
                         PREFIX + ":user-sessions:user-1")),
                 eq("user-1"),
                 eq(TTL.toMillis()),
-                eq("digest-1"));
+                eq("digest-1"),
+                eq("1787101200000"));
         verify(lock).unlock();
     }
 
@@ -72,7 +76,8 @@ class RedissonUserSessionStoreTest {
                 eq(RScript.ReturnType.VALUE),
                 anyList(),
                 eq(TTL.toMillis()),
-                eq(PREFIX + ":user-sessions:"));
+                eq(PREFIX + ":user-sessions:"),
+                eq("digest-1"));
 
         assertEquals(
                 Optional.empty(),
@@ -87,11 +92,27 @@ class RedissonUserSessionStoreTest {
                 eq(RScript.ReturnType.VALUE),
                 eq(List.of(PREFIX + ":session:digest-1")),
                 eq(TTL.toMillis()),
-                eq(PREFIX + ":user-sessions:"));
+                eq(PREFIX + ":user-sessions:"),
+                eq("digest-1"));
 
         assertEquals(
                 Optional.of("user-1"),
                 store.findUserIdAndRefresh("digest-1", TTL));
+    }
+
+    @Test
+    void refreshFailsClosedWhenUserIndexLost() {
+        assertTrue(RedisUserSessionScripts.REFRESH.contains("sismember"));
+        assertTrue(RedisUserSessionScripts.REFRESH.contains(
+                "redis.call('del', KEYS[1])"));
+    }
+
+    @Test
+    void refreshSupportsStringSessionsCreatedBeforeHashMigration() {
+        assertTrue(RedisUserSessionScripts.REFRESH.contains(
+                "redis.call('type', KEYS[1])"));
+        assertTrue(RedisUserSessionScripts.REFRESH.contains(
+                "redis.call('get', KEYS[1])"));
     }
 
     @Test
@@ -114,5 +135,14 @@ class RedissonUserSessionStoreTest {
         assertThrows(
                 AuthenticationServiceUnavailableException.class,
                 () -> store.revokeAll("user-1"));
+    }
+
+    @Test
+    void completedActionIsNotTurnedIntoFailureWhenUnlockFails()
+            throws Exception {
+        doThrow(new IllegalStateException("redis disconnected"))
+                .when(lock).unlock();
+
+        assertDoesNotThrow(() -> store.revokeAll("user-1"));
     }
 }

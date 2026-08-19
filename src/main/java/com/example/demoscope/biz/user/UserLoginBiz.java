@@ -64,17 +64,20 @@ public final class UserLoginBiz {
             String password,
             String sourceIp) {
         String userId = null;
+        String normalizedAccount = null;
+        String normalizedSourceIp = null;
+        boolean attemptReserved = false;
         try {
-            String normalizedAccount = normalizer.account(account);
+            normalizedAccount = normalizer.account(account);
             String normalizedPassword = normalizer.password(password);
-            String normalizedSourceIp = requireSourceIp(sourceIp);
-            limiter.check(normalizedAccount, normalizedSourceIp);
+            normalizedSourceIp = requireSourceIp(sourceIp);
+            limiter.acquire(normalizedAccount, normalizedSourceIp);
+            attemptReserved = true;
 
             Optional<UserAccount> found =
                     repository.findByAccount(normalizedAccount);
             if (found.isEmpty()) {
                 passwordHasher.matches(normalizedPassword, dummyPasswordHash);
-                limiter.recordFailure(normalizedAccount, normalizedSourceIp);
                 throw invalidCredentials();
             }
 
@@ -84,10 +87,11 @@ public final class UserLoginBiz {
                     normalizedPassword,
                     user.passwordHash());
             if (user.status() != UserStatus.ACTIVE || !passwordMatches) {
-                limiter.recordFailure(normalizedAccount, normalizedSourceIp);
                 throw invalidCredentials();
             }
 
+            limiter.clear(normalizedAccount, normalizedSourceIp);
+            attemptReserved = false;
             SessionToken token = tokenService.generate();
             Instant createdAt = clock.instant();
             sessionStore.create(
@@ -95,12 +99,41 @@ public final class UserLoginBiz {
                     token.digest(),
                     createdAt,
                     sessionTtl);
-            limiter.clear(normalizedAccount, normalizedSourceIp);
             recorder.record("LOGIN", "SUCCESS", userId, null);
             return new LoginResult(token, sessionTtl, user);
         } catch (UserAuthException exception) {
+            if (attemptReserved
+                    && exception.code()
+                            != UserAuthErrorCode.AUTH_INVALID_CREDENTIALS) {
+                rollbackAttempt(normalizedAccount, normalizedSourceIp, exception);
+            }
             recorder.record("LOGIN", "FAILED", userId, exception.code());
             throw exception;
+        } catch (RuntimeException exception) {
+            if (attemptReserved) {
+                rollbackAttempt(normalizedAccount, normalizedSourceIp, exception);
+            }
+            UserAuthException unavailable = new UserAuthException(
+                    UserAuthErrorCode.USER_SERVICE_UNAVAILABLE,
+                    "user service unavailable",
+                    exception);
+            recorder.record(
+                    "LOGIN",
+                    "FAILED",
+                    userId,
+                    unavailable.code());
+            throw unavailable;
+        }
+    }
+
+    private void rollbackAttempt(
+            String account,
+            String sourceIp,
+            RuntimeException original) {
+        try {
+            limiter.rollback(account, sourceIp);
+        } catch (RuntimeException rollbackFailure) {
+            original.addSuppressed(rollbackFailure);
         }
     }
 

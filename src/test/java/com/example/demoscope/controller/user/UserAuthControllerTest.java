@@ -73,9 +73,10 @@ class UserAuthControllerTest {
                                 }
                                 """))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.id").value(user().id().toString()))
+                .andExpect(jsonPath("$.userId").value(user().id().toString()))
                 .andExpect(jsonPath("$.username").value("zhangsan"))
                 .andExpect(jsonPath("$.phone").value("138****8000"))
+                .andExpect(jsonPath("$.createdAt").value(NOW.toString()))
                 .andExpect(jsonPath("$.password").doesNotExist())
                 .andExpect(jsonPath("$.passwordHash").doesNotExist())
                 .andExpect(jsonPath("$.accessToken").doesNotExist());

@@ -31,20 +31,21 @@ public final class LoginFailureLimiter {
         this.window = window;
     }
 
-    public void check(String account, String sourceIp) {
-        if (store.failures(key(account, sourceIp)) >= maxFailures) {
+    public void acquire(String account, String sourceIp) {
+        int attempts = store.increment(key(account, sourceIp), window);
+        if (attempts > maxFailures) {
             throw new UserAuthException(
                     UserAuthErrorCode.AUTH_LOGIN_RATE_LIMITED,
                     "too many login attempts");
         }
     }
 
-    public void recordFailure(String account, String sourceIp) {
-        store.increment(key(account, sourceIp), window);
-    }
-
     public void clear(String account, String sourceIp) {
         store.clear(key(account, sourceIp));
+    }
+
+    public void rollback(String account, String sourceIp) {
+        store.decrement(key(account, sourceIp));
     }
 
     private String key(String account, String sourceIp) {

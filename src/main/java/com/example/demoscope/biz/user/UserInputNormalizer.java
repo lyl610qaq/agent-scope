@@ -18,6 +18,9 @@ public final class UserInputNormalizer {
         String normalized = required(value, "用户名不能为空")
                 .toLowerCase(Locale.ROOT);
         requireLength(normalized, MAX_NAME_LENGTH, "用户名长度不能超过 64 个字符");
+        if (PHONE.matcher(normalized).matches()) {
+            throw invalid("用户名不能使用手机号格式");
+        }
         return normalized;
     }
 

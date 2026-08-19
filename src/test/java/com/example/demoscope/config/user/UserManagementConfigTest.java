@@ -9,6 +9,7 @@ import com.example.demoscope.biz.user.UserLoginBiz;
 import com.example.demoscope.biz.user.UserLogoutBiz;
 import com.example.demoscope.biz.user.UserRegistrationBiz;
 import com.example.demoscope.config.auth.AuthProperties;
+import com.example.demoscope.config.auth.LocalSessionConfig;
 import com.example.demoscope.domain.user.LoginFailureStore;
 import com.example.demoscope.domain.user.PasswordHasher;
 import com.example.demoscope.domain.user.SessionTokenService;
@@ -27,6 +28,7 @@ class UserManagementConfigTest {
     @Test
     void assemblesCompleteLocalUserService() {
         UserManagementConfig config = new UserManagementConfig();
+        LocalSessionConfig sessionConfig = new LocalSessionConfig();
         AuthProperties auth = new AuthProperties();
         RedissonClient redisson = mock(RedissonClient.class);
         UserAccountRepository repository = mock(UserAccountRepository.class);
@@ -35,12 +37,13 @@ class UserManagementConfigTest {
 
         PasswordEncoder encoder = config.userPasswordEncoder();
         PasswordHasher hasher = config.passwordHasher(encoder);
-        SessionTokenService tokens = config.sessionTokenService();
-        UserSessionStore sessions = config.userSessionStore(redisson, auth);
+        SessionTokenService tokens = sessionConfig.sessionTokenService();
+        UserSessionStore sessions = sessionConfig.userSessionStore(redisson, auth);
         LoginFailureStore failures = config.loginFailureStore(redisson, auth);
         LoginFailureLimiter limiter = config.loginFailureLimiter(failures, auth);
         UserInputNormalizer normalizer = config.userInputNormalizer();
-        UserSecurityEventRecorder recorder = config.userSecurityEventRecorder();
+        UserSecurityEventRecorder recorder =
+                sessionConfig.userSecurityEventRecorder();
         UserRegistrationBiz registration = config.userRegistrationBiz(
                 normalizer, repository, hasher, recorder, clock);
         UserLoginBiz login = config.userLoginBiz(

@@ -6,8 +6,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.mockito.Mockito.mock;
 
 import com.example.demoscope.testsupport.TestRedissonConfig;
-import com.example.demoscope.domain.user.SessionTokenService;
-import com.example.demoscope.domain.user.UserSessionStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -75,14 +73,5 @@ class AgentRuntimeConfigControllerTest {
             return mock(JdbcOperations.class);
         }
 
-        @Bean
-        SessionTokenService sessionTokenService() {
-            return mock(SessionTokenService.class);
-        }
-
-        @Bean
-        UserSessionStore userSessionStore() {
-            return mock(UserSessionStore.class);
-        }
     }
 }

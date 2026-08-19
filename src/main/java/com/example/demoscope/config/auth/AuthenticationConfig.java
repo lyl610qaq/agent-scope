@@ -6,6 +6,7 @@ import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.biz.auth.LocalCurrentUserProvider;
 import com.example.demoscope.constant.auth.AuthConstants;
 import com.example.demoscope.domain.user.SessionTokenService;
+import com.example.demoscope.domain.user.UserSecurityEventRecorder;
 import com.example.demoscope.domain.user.UserSessionStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,11 +53,13 @@ public class AuthenticationConfig {
             BearerTokenExtractor tokenExtractor,
             SessionTokenService tokenService,
             UserSessionStore sessionStore,
+            UserSecurityEventRecorder recorder,
             AuthProperties properties) {
         return new LocalCurrentUserProvider(
                 tokenExtractor,
                 tokenService,
                 sessionStore,
-                properties.getSessionTtl());
+                properties.getSessionTtl(),
+                recorder);
     }
 }

@@ -2,6 +2,7 @@ package com.example.demoscope.controller.user;
 
 import com.example.demoscope.domain.user.LoginResult;
 import com.example.demoscope.domain.user.UserAccount;
+import java.time.Instant;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -13,7 +14,8 @@ public final class UserAuthResponseMapper {
                 user.username(),
                 maskPhone(user.phone()),
                 user.nickname(),
-                user.status().name());
+                user.status().name(),
+                user.createdAt());
     }
 
     public LoginResponse toLogin(LoginResult result) {
@@ -34,11 +36,12 @@ public final class UserAuthResponseMapper {
     }
 
     public record UserResponse(
-            String id,
+            String userId,
             String username,
             String phone,
             String nickname,
-            String status) {
+            String status,
+            Instant createdAt) {
     }
 
     public record LoginResponse(

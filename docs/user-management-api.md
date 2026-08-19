@@ -34,11 +34,12 @@
 
 ```json
 {
-  "id": "56ac759b-b965-432f-852a-1cf21557c00c",
+  "userId": "56ac759b-b965-432f-852a-1cf21557c00c",
   "username": "zhangsan",
   "phone": "138****8000",
   "nickname": "张三",
-  "status": "ACTIVE"
+  "status": "ACTIVE",
+  "createdAt": "2026-08-19T02:00:00Z"
 }
 ```
 
@@ -65,11 +66,12 @@
   "accessToken": "仅在登录成功响应中返回的随机 Token",
   "expiresInSeconds": 604800,
   "user": {
-    "id": "56ac759b-b965-432f-852a-1cf21557c00c",
+    "userId": "56ac759b-b965-432f-852a-1cf21557c00c",
     "username": "zhangsan",
     "phone": "138****8000",
     "nickname": "张三",
-    "status": "ACTIVE"
+    "status": "ACTIVE",
+    "createdAt": "2026-08-19T02:00:00Z"
   }
 }
 ```
