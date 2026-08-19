@@ -15,7 +15,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @SpringBootTest(properties = {
         "agentscope.openai.api-key=test-key",
         "agentscope.embedding.api-key=test-embedding-key",
-        "agentscope.interview.enabled=false"
+        "agentscope.interview.enabled=false",
+        "agentscope.user.enabled=false"
 })
 @Import(TestRedissonConfig.class)
 class DemoScopeApplicationTests {
