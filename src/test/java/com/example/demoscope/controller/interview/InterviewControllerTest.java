@@ -1,7 +1,7 @@
 package com.example.demoscope.controller.interview;
 
 import com.example.demoscope.biz.interview.InterviewUserProvider;
-import com.example.demoscope.controller.auth.AuthenticationExceptionHandler;
+import com.example.demoscope.controller.user.UserAuthExceptionHandler;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.domain.auth.AuthenticationServiceUnavailableException;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
@@ -60,7 +60,7 @@ class InterviewControllerTest {
                                 service,
                                 userContext,
                                 fixedClock()))
-                .setControllerAdvice(new AuthenticationExceptionHandler())
+                .setControllerAdvice(new UserAuthExceptionHandler())
                 .build();
     }
 

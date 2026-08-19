@@ -6,7 +6,6 @@ import com.example.demoscope.service.interview.InterviewService;
 import com.example.demoscope.domain.interview.InterviewServiceException;
 import com.example.demoscope.domain.interview.InterviewSession;
 import com.example.demoscope.domain.interview.InterviewSnapshot;
-import com.example.demoscope.domain.request.RequestMetadata;
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
@@ -114,8 +113,8 @@ public class InterviewController {
     }
 
     private <T> T withinRequestContext(Supplier<T> operation) {
-        return RequestMetadataContextHolder.callWithContext(
-                RequestMetadata.create(clock),
+        return RequestMetadataContextHolder.callWithCurrentOrNew(
+                clock,
                 operation);
     }
 

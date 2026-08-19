@@ -3,7 +3,6 @@ package com.example.demoscope.controller.chat;
 import com.example.demoscope.service.chat.AgentChatService;
 import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
-import com.example.demoscope.domain.request.RequestMetadata;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
 
@@ -36,9 +35,8 @@ public class AgentChatController {
     public ChatResponse chat(
             HttpServletRequest servletRequest,
             @RequestBody ChatRequest request) {
-        RequestMetadata metadata = RequestMetadata.create(clock);
-        return RequestMetadataContextHolder.callWithContext(
-                metadata,
+        return RequestMetadataContextHolder.callWithCurrentOrNew(
+                clock,
                 () -> chatWithinContext(servletRequest, request));
     }
 

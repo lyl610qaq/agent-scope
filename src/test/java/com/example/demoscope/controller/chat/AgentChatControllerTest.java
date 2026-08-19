@@ -3,7 +3,7 @@ package com.example.demoscope.controller.chat;
 import com.example.demoscope.service.chat.AgentChatService;
 import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
 import com.example.demoscope.biz.auth.CurrentUserProvider;
-import com.example.demoscope.controller.auth.AuthenticationExceptionHandler;
+import com.example.demoscope.controller.user.UserAuthExceptionHandler;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.domain.auth.AuthenticationServiceUnavailableException;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
@@ -176,7 +176,7 @@ class AgentChatControllerTest {
                                 service,
                                 new AnonymousCurrentUserProvider("anonymous"),
                                 fixedClock()))
-                .setControllerAdvice(new AuthenticationExceptionHandler())
+                .setControllerAdvice(new UserAuthExceptionHandler())
                 .build();
 
         anonymousMvc.perform(post("/api/chat")
@@ -201,7 +201,7 @@ class AgentChatControllerTest {
                                 service,
                                 new AnonymousCurrentUserProvider("anonymous"),
                                 fixedClock()))
-                .setControllerAdvice(new AuthenticationExceptionHandler())
+                .setControllerAdvice(new UserAuthExceptionHandler())
                 .build();
 
         contextMvc.perform(post("/api/chat")

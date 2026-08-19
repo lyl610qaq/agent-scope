@@ -6,7 +6,7 @@ import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.biz.auth.BearerTokenExtractor;
 import com.example.demoscope.biz.auth.RuoyiCurrentUserProvider;
 import com.example.demoscope.common.ruoyi.SaTokenFacade;
-import com.example.demoscope.controller.auth.AuthenticationExceptionHandler;
+import com.example.demoscope.controller.user.UserAuthExceptionHandler;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -35,7 +35,7 @@ class AgentChatRuoyiAuthTest {
                                 agentChatService,
                                 userContext,
                                 Clock.systemUTC()))
-                .setControllerAdvice(new AuthenticationExceptionHandler())
+                .setControllerAdvice(new UserAuthExceptionHandler())
                 .build();
     }
 
