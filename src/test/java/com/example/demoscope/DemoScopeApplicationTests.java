@@ -1,8 +1,11 @@
 package com.example.demoscope;
 
-import com.example.demoscope.testsupport.TestRedissonConfig;
+import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.domain.rag.RetrievalSettings;
+import com.example.demoscope.service.user.UserAuthService;
+import com.example.demoscope.testsupport.TestRedissonConfig;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,7 +19,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
         "agentscope.openai.api-key=test-key",
         "agentscope.embedding.api-key=test-embedding-key",
         "agentscope.interview.enabled=false",
-        "agentscope.user.enabled=false"
+        "agentscope.user.enabled=true",
+        "agentscope.auth.enabled=true"
 })
 @Import(TestRedissonConfig.class)
 class DemoScopeApplicationTests {
@@ -29,11 +33,19 @@ class DemoScopeApplicationTests {
     @Qualifier("longTermMemoryRetrievalSettings")
     private RetrievalSettings longTermMemorySettings;
 
+    @Autowired
+    private UserAuthService userAuthService;
+
+    @Autowired
+    private CurrentUserProvider currentUserProvider;
+
     @MockitoBean
     private JdbcOperations jdbcOperations;
 
     @Test
     void contextLoads() {
+        assertNotNull(userAuthService);
+        assertNotNull(currentUserProvider);
     }
 
     @Test
