@@ -1,6 +1,7 @@
 package com.example.demoscope.config.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -22,7 +23,16 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcOperations;
 
+import java.util.Arrays;
+
 class AgentMemoryConfigTokenUsageTest {
+
+    @Test
+    void doesNotCreateFeatureSpecificJdbcOperations() {
+        assertFalse(Arrays.stream(AgentMemoryConfig.class.getDeclaredMethods())
+                .anyMatch(method -> method.getName()
+                        .equals("pgVectorJdbcOperations")));
+    }
 
     @Test
     void createsNoopTokenUsageRecorderWhenJdbcIsMissing() {

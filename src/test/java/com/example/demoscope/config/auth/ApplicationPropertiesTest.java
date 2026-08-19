@@ -72,21 +72,24 @@ class ApplicationPropertiesTest {
     }
 
     @Test
-    void pgvectorUsesEnvironmentBackedPostgresqlDefaultsWithoutStoredPassword()
+    void databaseUsesSharedEnvironmentBackedPostgresqlConfiguration()
             throws Exception {
         Properties properties = loadProperties();
 
         assertEquals(
-                "${AGENTSCOPE_PGVECTOR_URL:jdbc:postgresql://127.0.0.1:5432/agentscope}",
-                properties.getProperty("agentscope.pgvector.url"));
+                "${AGENTSCOPE_DATABASE_URL:jdbc:postgresql://127.0.0.1:5432/agentscope}",
+                properties.getProperty("agentscope.database.url"));
         assertEquals(
-                "${AGENTSCOPE_PGVECTOR_USERNAME:postgres}",
-                properties.getProperty("agentscope.pgvector.username"));
+                "${AGENTSCOPE_DATABASE_USERNAME:postgres}",
+                properties.getProperty("agentscope.database.username"));
         assertEquals(
-                "${AGENTSCOPE_PGVECTOR_PASSWORD:}",
-                properties.getProperty("agentscope.pgvector.password"));
-        assertFalse(properties.getProperty("agentscope.pgvector.password")
+                "${AGENTSCOPE_DATABASE_PASSWORD:}",
+                properties.getProperty("agentscope.database.password"));
+        assertFalse(properties.getProperty("agentscope.database.password")
                 .contains("123456"));
+        assertFalse(properties.containsKey("agentscope.pgvector.url"));
+        assertFalse(properties.containsKey("agentscope.pgvector.username"));
+        assertFalse(properties.containsKey("agentscope.pgvector.password"));
     }
 
     private Properties loadProperties() throws Exception {

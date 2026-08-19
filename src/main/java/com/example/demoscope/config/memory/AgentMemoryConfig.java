@@ -25,8 +25,6 @@ import com.example.demoscope.common.pgvector.PgVectorLongTermMemoryRepository;
 import java.time.Clock;
 import java.util.List;
 
-import javax.sql.DataSource;
-
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -40,8 +38,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcOperations;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.redisson.api.RedissonClient;
 
 @Configuration(proxyBeanMethods = false)
@@ -144,16 +140,6 @@ public class AgentMemoryConfig {
 
     @Bean
     @ConditionalOnProperty(name = "agentscope.pgvector.enabled", havingValue = "true")
-    @ConditionalOnMissingBean(JdbcOperations.class)
-    JdbcOperations pgVectorJdbcOperations(
-            @Value("${agentscope.pgvector.url:}") String url,
-            @Value("${agentscope.pgvector.username:}") String username,
-            @Value("${agentscope.pgvector.password:}") String password) {
-        return new JdbcTemplate(dataSource(url, username, password));
-    }
-
-    @Bean
-    @ConditionalOnProperty(name = "agentscope.pgvector.enabled", havingValue = "true")
     KnowledgeRetriever pgVectorKnowledgeRetriever(
             JdbcOperations jdbc,
             @Qualifier("knowledgeRetrievalSettings") RetrievalSettings settings) {
@@ -217,15 +203,4 @@ public class AgentMemoryConfig {
                 clock);
     }
 
-    private DataSource dataSource(String url, String username, String password) {
-        if (url.isBlank()) {
-            throw new IllegalStateException("PGVECTOR_URL must be configured when pgvector is enabled");
-        }
-        DriverManagerDataSource dataSource = new DriverManagerDataSource();
-        dataSource.setDriverClassName("org.postgresql.Driver");
-        dataSource.setUrl(url);
-        dataSource.setUsername(username);
-        dataSource.setPassword(password);
-        return dataSource;
-    }
 }

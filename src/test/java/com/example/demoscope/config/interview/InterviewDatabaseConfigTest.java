@@ -1,67 +1,26 @@
 package com.example.demoscope.config.interview;
 
-import com.example.demoscope.config.interview.InterviewDatabaseConfig;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-
-import javax.sql.DataSource;
+import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionOperations;
 
 class InterviewDatabaseConfigTest {
 
     @Test
-    void missingInterviewFlagDoesNotRequirePgvectorUrl() {
-        new ApplicationContextRunner()
-                .withUserConfiguration(InterviewDatabaseConfig.class)
-                .run(context -> {
-                    assertThat(context).hasNotFailed();
-                    assertThat(context)
-                            .doesNotHaveBean("agentPostgresDataSource");
-                });
-    }
-
-    @Test
-    void buildsPostgresDataSourceFromExistingPgvectorProperties() {
-        DataSource dataSource = InterviewDatabaseConfig.dataSource(
-                "jdbc:postgresql://localhost:5432/agent",
-                "agent",
-                "secret");
-
-        assertTrue(dataSource instanceof DriverManagerDataSource);
-    }
-
-    @Test
-    void rejectsBlankDatabaseUrlWhenInterviewIsEnabled() {
-        assertThrows(
-                IllegalStateException.class,
-                () -> InterviewDatabaseConfig.dataSource("", "", ""));
-    }
-
-    @Test
-    void reusesDataSourceBehindExistingJdbcOperations() {
-        DataSource existing = InterviewDatabaseConfig.dataSource(
-                "jdbc:postgresql://localhost:5432/existing",
-                "agent",
-                "secret");
-        DataSource fallback = InterviewDatabaseConfig.dataSource(
-                "jdbc:postgresql://localhost:5432/fallback",
-                "agent",
-                "secret");
-
-        DataSource resolved = InterviewDatabaseConfig.dataSourceFor(
-                new JdbcTemplate(existing),
-                fallback);
-
-        assertSame(existing, resolved);
+    void contributesOnlyInterviewSpecificDatabaseBeans() {
+        assertFalse(Arrays.stream(InterviewDatabaseConfig.class.getDeclaredMethods())
+                .anyMatch(method -> method.getReturnType() == JdbcOperations.class
+                        || method.getReturnType() == JdbcTemplate.class
+                        || method.getReturnType() == TransactionOperations.class
+                        || method.getReturnType().getName().equals("javax.sql.DataSource")));
     }
 
     @Test
