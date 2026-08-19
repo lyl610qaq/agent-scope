@@ -1,0 +1,11 @@
+package com.example.demoscope.constant.user;
+
+public enum UserAuthErrorCode {
+    USER_INVALID_REQUEST,
+    USER_USERNAME_CONFLICT,
+    USER_PHONE_CONFLICT,
+    AUTH_INVALID_CREDENTIALS,
+    AUTH_INVALID_TOKEN,
+    AUTH_LOGIN_RATE_LIMITED,
+    USER_SERVICE_UNAVAILABLE
+}
