@@ -13,28 +13,38 @@ import org.junit.jupiter.api.Test;
 class DefaultInterviewUserProviderTest {
 
     @Test
-    void usesAuthenticatedUserWhenTokenIsPresentAndValid() {
+    void authenticationEnabledAlwaysDelegatesHttpIdentity() {
         CurrentUserProvider delegate = mock(CurrentUserProvider.class);
         HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getHeader("Authorization")).thenReturn("Bearer token-123");
         when(delegate.requireUserId(request)).thenReturn("user-42");
-
         DefaultInterviewUserProvider provider =
-                new DefaultInterviewUserProvider(delegate, "anonymous");
+                new DefaultInterviewUserProvider(delegate, "anonymous", true);
 
         assertEquals("user-42", provider.requireUserId(request));
     }
 
     @Test
-    void fallsBackToAnonymousSessionWhenHttpTokenIsMissing() {
+    void authenticationEnabledDoesNotDowngradeMissingWebSocketToken() {
+        CurrentUserProvider delegate = mock(CurrentUserProvider.class);
+        when(delegate.requireUserId((String) null))
+                .thenThrow(new UnauthenticatedUserException(
+                        "invalid authentication token"));
+        DefaultInterviewUserProvider provider =
+                new DefaultInterviewUserProvider(delegate, "anonymous", true);
+
+        assertThrows(
+                UnauthenticatedUserException.class,
+                () -> provider.requireUserId(null, "session-1"));
+    }
+
+    @Test
+    void authenticationDisabledUsesIsolatedAnonymousHttpSession() {
         CurrentUserProvider delegate = mock(CurrentUserProvider.class);
         HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getHeader("Authorization")).thenReturn(null);
         when(request.getHeader(DefaultInterviewUserProvider.SESSION_HEADER))
                 .thenReturn(" browser-session-1 ");
-
         DefaultInterviewUserProvider provider =
-                new DefaultInterviewUserProvider(delegate, "anonymous");
+                new DefaultInterviewUserProvider(delegate, "anonymous", false);
 
         assertEquals(
                 "anonymous:browser-session-1",
@@ -42,45 +52,16 @@ class DefaultInterviewUserProviderTest {
     }
 
     @Test
-    void fallsBackToConfiguredAnonymousUserWhenSessionIsMissing() {
-        CurrentUserProvider delegate = mock(CurrentUserProvider.class);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-
+    void authenticationDisabledUsesIsolatedAnonymousWebSocketSession() {
         DefaultInterviewUserProvider provider =
-                new DefaultInterviewUserProvider(delegate, " anonymous ");
+                new DefaultInterviewUserProvider(
+                        mock(CurrentUserProvider.class),
+                        "anonymous",
+                        false);
 
-        assertEquals("anonymous", provider.requireUserId(request));
-    }
-
-    @Test
-    void rejectsInvalidHttpTokenInsteadOfSilentlyDowngrading() {
-        CurrentUserProvider delegate = mock(CurrentUserProvider.class);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getHeader("Authorization")).thenReturn("Bearer bad-token");
-        when(delegate.requireUserId(request))
-                .thenThrow(new UnauthenticatedUserException(
-                        "invalid authentication token"));
-
-        DefaultInterviewUserProvider provider =
-                new DefaultInterviewUserProvider(delegate, "anonymous");
-
-        assertThrows(
-                UnauthenticatedUserException.class,
-                () -> provider.requireUserId(request));
-    }
-
-    @Test
-    void websocketTokenUsesAuthenticatedUserAndMissingTokenUsesSession() {
-        CurrentUserProvider delegate = mock(CurrentUserProvider.class);
-        when(delegate.requireUserId("Bearer token-123")).thenReturn("user-42");
-        DefaultInterviewUserProvider provider =
-                new DefaultInterviewUserProvider(delegate, "anonymous");
-
-        assertEquals(
-                "user-42",
-                provider.requireUserId("Bearer token-123", "session-1"));
         assertEquals(
                 "anonymous:session-1",
-                provider.requireUserId(null, "session-1"));
+                provider.requireUserId("stale-token", "session-1"));
+        assertEquals("anonymous", provider.requireUserId(null, null));
     }
 }

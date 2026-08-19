@@ -17,6 +17,7 @@ public class AgentRuntimeConfigService {
     private final RetrievalSettings longTermMemorySettings;
     private final boolean authEnabled;
     private final String tokenHeaderName;
+    private final long sessionTtlSeconds;
 
     public AgentRuntimeConfigService(
             @Value("${agentscope.openai.api-key:}") String apiKey,
@@ -31,7 +32,8 @@ public class AgentRuntimeConfigService {
         this.knowledgeSettings = knowledgeSettings;
         this.longTermMemorySettings = longTermMemorySettings;
         this.authEnabled = authProperties.isEnabled();
-        this.tokenHeaderName = authProperties.getRuoyi().getTokenName();
+        this.tokenHeaderName = authProperties.getTokenHeader();
+        this.sessionTtlSeconds = authProperties.getSessionTtl().toSeconds();
     }
 
     public AgentRuntimeConfigResponse config() {
@@ -42,7 +44,7 @@ public class AgentRuntimeConfigService {
                 authEnabled,
                 RetrievalConfigResponse.from(knowledgeSettings),
                 RetrievalConfigResponse.from(longTermMemorySettings),
-                new RuoyiAuthConfigResponse(tokenHeaderName));
+                new AuthConfigResponse(tokenHeaderName, sessionTtlSeconds));
     }
 
     public record AgentRuntimeConfigResponse(
@@ -52,7 +54,7 @@ public class AgentRuntimeConfigService {
             boolean authEnabled,
             RetrievalConfigResponse knowledge,
             RetrievalConfigResponse longTermMemory,
-            RuoyiAuthConfigResponse ruoyiAuth) {
+            AuthConfigResponse auth) {
     }
 
     public record RetrievalConfigResponse(
@@ -68,6 +70,8 @@ public class AgentRuntimeConfigService {
         }
     }
 
-    public record RuoyiAuthConfigResponse(String tokenHeaderName) {
+    public record AuthConfigResponse(
+            String tokenHeaderName,
+            long sessionTtlSeconds) {
     }
 }

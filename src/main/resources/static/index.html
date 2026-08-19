@@ -227,15 +227,15 @@
         <h1>AgentScope Java Demo 记忆工作台</h1>
         <p>
             在同一会话里连续提问，短期记忆、长期记忆与向量知识库会共同组成模型上下文。
-            登录和用户管理由 RuoYi-Cloud-Plus 后端负责，当前页面只发送已登录后的 RuoYi token。
+            当前页面发送本地用户服务签发的登录 Token，用于隔离聊天、面试与记忆数据。
         </p>
     </section>
 
     <section class="grid">
         <div class="panel">
             <div class="field">
-                <label for="token">RuoYi Token</label>
-                <input id="token" type="password" autocomplete="off" placeholder="粘贴 RuoYi 登录 token">
+                <label for="token">登录 Token</label>
+                <input id="token" type="password" autocomplete="off" placeholder="粘贴登录后签发的 Token">
             </div>
             <div class="field">
                 <label for="prompt">消息</label>
@@ -252,7 +252,7 @@
             <div id="answer" class="answer-box">模型回答会流式显示在这里。</div>
             <div class="tips">
                 聊天使用 <code>/ws/chat</code> WebSocket 流式输出；短期记忆在 Redis 中滚动保留 7 天；
-                长期记忆在 pgvector 启用后按 RuoYi 用户写入 PostgreSQL。
+                长期记忆在 pgvector 启用后按本地用户写入 PostgreSQL。
             </div>
             <div id="runtime" class="runtime">正在加载运行状态...</div>
         </div>
@@ -267,7 +267,7 @@
     const answerBox = document.getElementById("answer");
     const runtimeBox = document.getElementById("runtime");
     const conversationStorageKey = "agentscope.conversationId";
-    const tokenStorageKey = "agentscope.ruoyiToken";
+    const tokenStorageKey = "agentscope.authToken";
     let authEnabled = true;
     let tokenHeaderName = "Authorization";
     let conversationId = sessionStorage.getItem(conversationStorageKey);
@@ -289,7 +289,7 @@
         try {
             const response = await fetch("/api/config");
             const config = await response.json();
-            const auth = config.ruoyiAuth || {};
+            const auth = config.auth || {};
             const knowledge = config.knowledge || {};
             const longTermMemory = config.longTermMemory || {};
             authEnabled = config.authEnabled !== false;
@@ -301,9 +301,9 @@
                     (config.apiKeyConfigured ? " / API Key 已配置" : " / 缺少 API Key"),
                 "WebSocket：/ws/chat",
                 authEnabled
-                    ? "RuoYi token 来源：请先在 RuoYi 登录后粘贴已签发 token"
+                    ? "登录 Token：请粘贴本地登录接口签发的 Token"
                     : "鉴权状态：已关闭，使用服务端固定匿名用户",
-                authEnabled ? "RuoYi 鉴权 Header：" + tokenHeaderName : null,
+                authEnabled ? "鉴权 Header：" + tokenHeaderName : null,
                 "知识召回：" + (knowledge.vectorTopK || 0) + " -> " + (knowledge.finalTopN || 0),
                 "长期记忆召回：" + (longTermMemory.vectorTopK || 0) + " -> " + (longTermMemory.finalTopN || 0),
                 "当前会话：" + conversationId

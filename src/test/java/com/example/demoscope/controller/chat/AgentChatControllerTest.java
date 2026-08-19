@@ -72,16 +72,16 @@ class AgentChatControllerTest {
     }
 
     @Test
-    void previewHtmlContainsDemoTitleAndRuoyiTokenInput() throws Exception {
+    void previewHtmlContainsDemoTitleAndLoginTokenInput() throws Exception {
         mockMvc.perform(get("/index.html"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("AgentScope Java Demo")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"token\"")))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("RuoYi Token")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("agentscope.authToken")))
                 .andExpect(content().string(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("config.embeddingModel"))))
                 .andExpect(content().string(
-                        org.hamcrest.Matchers.containsString("config.ruoyiAuth")))
+                        org.hamcrest.Matchers.containsString("config.auth")))
                 .andExpect(content().string(
                         org.hamcrest.Matchers.containsString("config.authEnabled")))
                 .andExpect(result -> assertTrue(

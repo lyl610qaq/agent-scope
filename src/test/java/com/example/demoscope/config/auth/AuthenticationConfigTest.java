@@ -4,14 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 
-import cn.dev33.satoken.config.SaTokenConfig;
-import cn.dev33.satoken.dao.SaTokenDao;
 import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
+import com.example.demoscope.biz.auth.BearerTokenExtractor;
 import com.example.demoscope.biz.auth.CurrentUserProvider;
-import com.example.demoscope.biz.auth.RuoyiCurrentUserProvider;
-import com.example.demoscope.common.ruoyi.SaTokenFacade;
+import com.example.demoscope.biz.auth.LocalCurrentUserProvider;
+import com.example.demoscope.domain.user.SessionTokenService;
+import com.example.demoscope.domain.user.UserSessionStore;
 import org.junit.jupiter.api.Test;
-import org.redisson.api.RedissonClient;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,23 +21,20 @@ class AuthenticationConfigTest {
             new ApplicationContextRunner()
                     .withUserConfiguration(
                             AuthenticationConfig.class,
-                            RuoyiAuthConfig.class,
-                            RedissonStubConfig.class);
+                            SessionStubConfig.class);
 
     @Test
-    void enablesRuoyiAuthenticationByDefault() {
+    void enablesLocalAuthenticationByDefault() {
         contextRunner.run(context -> {
             assertThat(context).hasSingleBean(CurrentUserProvider.class);
             assertThat(context.getBean(CurrentUserProvider.class))
-                    .isInstanceOf(RuoyiCurrentUserProvider.class);
-            assertThat(context).hasSingleBean(SaTokenConfig.class);
-            assertThat(context).hasSingleBean(SaTokenDao.class);
-            assertThat(context).hasSingleBean(SaTokenFacade.class);
+                    .isInstanceOf(LocalCurrentUserProvider.class);
+            assertThat(context).hasSingleBean(BearerTokenExtractor.class);
         });
     }
 
     @Test
-    void disablesAllSaTokenBeansAndUsesAnonymousProvider() {
+    void disabledAuthenticationUsesAnonymousProvider() {
         contextRunner
                 .withPropertyValues(
                         "agentscope.auth.enabled=false",
@@ -47,14 +43,12 @@ class AuthenticationConfigTest {
                     assertThat(context).hasSingleBean(CurrentUserProvider.class);
                     assertThat(context.getBean(CurrentUserProvider.class))
                             .isInstanceOf(AnonymousCurrentUserProvider.class);
-                    assertThat(context).doesNotHaveBean(SaTokenConfig.class);
-                    assertThat(context).doesNotHaveBean(SaTokenDao.class);
-                    assertThat(context).doesNotHaveBean(SaTokenFacade.class);
+                    assertThat(context).hasSingleBean(BearerTokenExtractor.class);
                 });
     }
 
     @Test
-    void propertiesRejectBlankAnonymousUserAndTokenHeader() {
+    void propertiesRejectInvalidSecuritySettings() {
         AuthProperties properties = new AuthProperties();
 
         assertThrows(
@@ -62,15 +56,32 @@ class AuthenticationConfigTest {
                 () -> properties.setAnonymousUserId("  "));
         assertThrows(
                 IllegalArgumentException.class,
-                () -> properties.getRuoyi().setTokenName("  "));
+                () -> properties.setTokenHeader("  "));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> properties.setSessionTtl(java.time.Duration.ZERO));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> properties.setRedisKeyPrefix("  "));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> properties.setLoginMaxFailures(0));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> properties.setLoginFailureWindow(java.time.Duration.ZERO));
     }
 
     @Configuration(proxyBeanMethods = false)
-    static class RedissonStubConfig {
+    static class SessionStubConfig {
 
         @Bean
-        RedissonClient redissonClient() {
-            return mock(RedissonClient.class);
+        SessionTokenService sessionTokenService() {
+            return mock(SessionTokenService.class);
+        }
+
+        @Bean
+        UserSessionStore userSessionStore() {
+            return mock(UserSessionStore.class);
         }
     }
 }

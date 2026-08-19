@@ -2,27 +2,34 @@ package com.example.demoscope.controller.chat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.example.demoscope.common.tool.ToolCallStatus;
 import com.example.demoscope.common.tool.ToolCallEventSink;
 import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
 import com.example.demoscope.biz.auth.BearerTokenExtractor;
-import com.example.demoscope.biz.auth.RuoyiCurrentUserProvider;
+import com.example.demoscope.biz.auth.LocalCurrentUserProvider;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.service.chat.StreamingAgentChatService;
 import com.example.demoscope.domain.request.RequestMetadata;
+import com.example.demoscope.domain.user.SessionTokenService;
+import com.example.demoscope.domain.user.UserSessionStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.Duration;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.TextMessage;
@@ -36,7 +43,7 @@ class ChatWebSocketHandlerTest {
             ZoneOffset.UTC);
 
     @Test
-    void streamsChatDeltasWithRuoyiTokenUserId() throws Exception {
+    void streamsChatDeltasWithLocalTokenUserId() throws Exception {
         StreamingAgentChatService chatService = mock(StreamingAgentChatService.class);
         AtomicReference<RequestMetadata> metadata = new AtomicReference<>();
         doAnswer(invocation -> {
@@ -54,7 +61,7 @@ class ChatWebSocketHandlerTest {
                 any(ToolCallEventSink.class));
         ChatWebSocketHandler handler = new ChatWebSocketHandler(
                 chatService,
-                ruoyiProvider(token -> "user-42"),
+                localProvider(token -> "user-42"),
                 objectMapper,
                 clock);
         List<String> sentPayloads = new ArrayList<>();
@@ -108,7 +115,7 @@ class ChatWebSocketHandlerTest {
                 any(ToolCallEventSink.class));
         ChatWebSocketHandler handler = new ChatWebSocketHandler(
                 chatService,
-                ruoyiProvider(token -> "user-42"),
+                localProvider(token -> "user-42"),
                 objectMapper,
                 clock);
         List<String> sentPayloads = new ArrayList<>();
@@ -143,7 +150,7 @@ class ChatWebSocketHandlerTest {
         StreamingAgentChatService chatService = mock(StreamingAgentChatService.class);
         ChatWebSocketHandler handler = new ChatWebSocketHandler(
                 chatService,
-                ruoyiProvider(token -> null),
+                localProvider(token -> null),
                 objectMapper,
                 clock);
         List<String> sentPayloads = new ArrayList<>();
@@ -194,7 +201,7 @@ class ChatWebSocketHandlerTest {
         StreamingAgentChatService chatService = mock(StreamingAgentChatService.class);
         ChatWebSocketHandler handler = new ChatWebSocketHandler(
                 chatService,
-                ruoyiProvider(token -> {
+                localProvider(token -> {
                     throw new IllegalStateException("redis down");
                 }),
                 objectMapper,
@@ -215,11 +222,21 @@ class ChatWebSocketHandlerTest {
         verify(chatService, never()).chat(any(), any(), any(), any(), any());
     }
 
-    private RuoyiCurrentUserProvider ruoyiProvider(
-            com.example.demoscope.common.ruoyi.SaTokenFacade facade) {
-        return new RuoyiCurrentUserProvider(
+    private LocalCurrentUserProvider localProvider(
+            Function<String, String> resolver) {
+        SessionTokenService tokenService = mock(SessionTokenService.class);
+        UserSessionStore sessionStore = mock(UserSessionStore.class);
+        when(tokenService.digest(anyString()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(sessionStore.findUserIdAndRefresh(
+                anyString(), any(Duration.class)))
+                .thenAnswer(invocation -> Optional.ofNullable(
+                        resolver.apply(invocation.getArgument(0))));
+        return new LocalCurrentUserProvider(
                 new BearerTokenExtractor("Authorization"),
-                facade);
+                tokenService,
+                sessionStore,
+                Duration.ofDays(7));
     }
 
     private WebSocketSession sessionSendingTo(List<String> sentPayloads) throws Exception {

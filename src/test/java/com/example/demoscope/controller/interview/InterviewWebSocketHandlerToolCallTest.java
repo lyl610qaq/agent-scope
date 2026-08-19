@@ -54,7 +54,8 @@ class InterviewWebSocketHandlerToolCallTest {
                 facade,
                 new DefaultInterviewUserProvider(
                         new AnonymousCurrentUserProvider("user-42"),
-                        "anonymous"),
+                        "anonymous",
+                        true),
                 new InterviewResponseMapper(),
                 objectMapper,
                 Clock.systemUTC());

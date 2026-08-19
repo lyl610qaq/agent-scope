@@ -1,6 +1,7 @@
 package com.example.demoscope.config.auth;
 
 import com.example.demoscope.constant.auth.AuthConstants;
+import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties("agentscope.auth")
@@ -8,7 +9,11 @@ public class AuthProperties {
 
     private boolean enabled = true;
     private String anonymousUserId = AuthConstants.DEFAULT_ANONYMOUS_USER_ID;
-    private final Ruoyi ruoyi = new Ruoyi();
+    private String tokenHeader = AuthConstants.DEFAULT_TOKEN_HEADER;
+    private Duration sessionTtl = Duration.ofDays(7);
+    private String redisKeyPrefix = "agentscope:auth";
+    private int loginMaxFailures = 5;
+    private Duration loginFailureWindow = Duration.ofMinutes(10);
 
     public boolean isEnabled() {
         return enabled;
@@ -28,8 +33,50 @@ public class AuthProperties {
                 "anonymous-user-id");
     }
 
-    public Ruoyi getRuoyi() {
-        return ruoyi;
+    public String getTokenHeader() {
+        return tokenHeader;
+    }
+
+    public void setTokenHeader(String tokenHeader) {
+        this.tokenHeader = requireText(tokenHeader, "token-header");
+    }
+
+    public Duration getSessionTtl() {
+        return sessionTtl;
+    }
+
+    public void setSessionTtl(Duration sessionTtl) {
+        this.sessionTtl = requirePositive(sessionTtl, "session-ttl");
+    }
+
+    public String getRedisKeyPrefix() {
+        return redisKeyPrefix;
+    }
+
+    public void setRedisKeyPrefix(String redisKeyPrefix) {
+        this.redisKeyPrefix = requireText(redisKeyPrefix, "redis-key-prefix");
+    }
+
+    public int getLoginMaxFailures() {
+        return loginMaxFailures;
+    }
+
+    public void setLoginMaxFailures(int loginMaxFailures) {
+        if (loginMaxFailures <= 0) {
+            throw new IllegalArgumentException(
+                    "login-max-failures must be positive");
+        }
+        this.loginMaxFailures = loginMaxFailures;
+    }
+
+    public Duration getLoginFailureWindow() {
+        return loginFailureWindow;
+    }
+
+    public void setLoginFailureWindow(Duration loginFailureWindow) {
+        this.loginFailureWindow = requirePositive(
+                loginFailureWindow,
+                "login-failure-window");
     }
 
     private static String requireText(String value, String name) {
@@ -39,16 +86,10 @@ public class AuthProperties {
         return value.trim();
     }
 
-    public static final class Ruoyi {
-
-        private String tokenName = AuthConstants.DEFAULT_TOKEN_HEADER;
-
-        public String getTokenName() {
-            return tokenName;
+    private static Duration requirePositive(Duration value, String name) {
+        if (value == null || value.isZero() || value.isNegative()) {
+            throw new IllegalArgumentException(name + " must be positive");
         }
-
-        public void setTokenName(String tokenName) {
-            this.tokenName = requireText(tokenName, "ruoyi.token-name");
-        }
+        return value;
     }
 }

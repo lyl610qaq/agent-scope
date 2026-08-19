@@ -2,7 +2,6 @@ package com.example.demoscope.config.auth;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -23,10 +22,13 @@ class ApplicationPropertiesTest {
     }
 
     @Test
-    void ruoyiLoginIsDirectAndOnlyTokenIdentityConfigRemains()
+    void localAuthenticationAndRedisUseApplicationConfiguration()
             throws Exception {
         Properties properties = loadProperties();
 
+        assertEquals(
+                "${AGENTSCOPE_USER_ENABLED:true}",
+                properties.getProperty("agentscope.user.enabled"));
         assertEquals(
                 "${AGENTSCOPE_AUTH_ENABLED:false}",
                 properties.getProperty("agentscope.auth.enabled"));
@@ -34,27 +36,29 @@ class ApplicationPropertiesTest {
                 "${AGENTSCOPE_AUTH_ANONYMOUS_USER_ID:anonymous}",
                 properties.getProperty("agentscope.auth.anonymous-user-id"));
         assertEquals(
-                "${AGENTSCOPE_RUOYI_TOKEN_NAME:Authorization}",
-                properties.getProperty("agentscope.auth.ruoyi.token-name"));
-        assertTrue(properties.getProperty("spring.data.redis.host")
-                .startsWith("${AGENTSCOPE_RUOYI_REDIS_HOST:"));
+                "${AGENTSCOPE_AUTH_TOKEN_HEADER:Authorization}",
+                properties.getProperty("agentscope.auth.token-header"));
         assertEquals(
-                "${AGENTSCOPE_RUOYI_REDIS_PORT:6379}",
+                "${AGENTSCOPE_AUTH_SESSION_TTL:7d}",
+                properties.getProperty("agentscope.auth.session-ttl"));
+        assertEquals(
+                "${AGENTSCOPE_AUTH_REDIS_KEY_PREFIX:agentscope:auth}",
+                properties.getProperty("agentscope.auth.redis-key-prefix"));
+        assertEquals(
+                "${AGENTSCOPE_AUTH_LOGIN_MAX_FAILURES:5}",
+                properties.getProperty("agentscope.auth.login-max-failures"));
+        assertEquals(
+                "${AGENTSCOPE_AUTH_LOGIN_FAILURE_WINDOW:10m}",
+                properties.getProperty("agentscope.auth.login-failure-window"));
+        assertEquals(
+                "${AGENTSCOPE_REDIS_HOST:127.0.0.1}",
+                properties.getProperty("spring.data.redis.host"));
+        assertEquals(
+                "${AGENTSCOPE_REDIS_PORT:6379}",
                 properties.getProperty("spring.data.redis.port"));
         assertEquals(
-                "${AGENTSCOPE_RUOYI_REDIS_DATABASE:0}",
+                "${AGENTSCOPE_REDIS_DATABASE:0}",
                 properties.getProperty("spring.data.redis.database"));
-
-        String ruoyiAuthPrefix = "agentscope.auth.ruoyi.";
-        assertFalse(properties.containsKey(ruoyiAuthPrefix + "base-url"));
-        assertFalse(properties.containsKey(ruoyiAuthPrefix + "login-path"));
-        assertFalse(properties.containsKey(ruoyiAuthPrefix + "logout-path"));
-        assertFalse(properties.containsKey(
-                ruoyiAuthPrefix + "connect-timeout"));
-        assertFalse(properties.containsKey(
-                ruoyiAuthPrefix + "read-timeout"));
-        assertFalse(properties.containsKey(
-                ruoyiAuthPrefix + "max-login-body-bytes"));
     }
 
     @Test

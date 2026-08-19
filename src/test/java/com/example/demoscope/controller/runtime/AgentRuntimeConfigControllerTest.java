@@ -6,6 +6,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.mockito.Mockito.mock;
 
 import com.example.demoscope.testsupport.TestRedissonConfig;
+import com.example.demoscope.domain.user.SessionTokenService;
+import com.example.demoscope.domain.user.UserSessionStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,7 +24,8 @@ import org.springframework.test.web.servlet.MockMvc;
         "agentscope.openai.model-name=Pro/zai-org/GLM-4.7",
         "agentscope.openai.base-url=https://api.siliconflow.cn/v1",
         "agentscope.auth.enabled=true",
-        "agentscope.auth.ruoyi.token-name=X-RuoYi-Token",
+        "agentscope.auth.token-header=X-Auth-Token",
+        "agentscope.auth.session-ttl=7d",
         "agentscope.interview.enabled=false",
         "agentscope.user.enabled=false",
         "agentscope.embedding.api-key=embedding-key",
@@ -57,11 +60,8 @@ class AgentRuntimeConfigControllerTest {
                 .andExpect(jsonPath("$.longTermMemory.vectorTopK").value(20))
                 .andExpect(jsonPath("$.longTermMemory.finalTopN").value(5))
                 .andExpect(jsonPath("$.longTermMemory.minScore").value(0.72))
-                .andExpect(jsonPath("$.ruoyiAuth.tokenHeaderName").value("X-RuoYi-Token"))
-                .andExpect(jsonPath("$.ruoyiAuth.loginPath").doesNotExist())
-                .andExpect(jsonPath("$.ruoyiAuth.logoutPath").doesNotExist())
-                .andExpect(jsonPath("$.ruoyiAuth.mePath").doesNotExist())
-                .andExpect(jsonPath("$.ruoyiAuth.baseUrl").doesNotExist())
+                .andExpect(jsonPath("$.auth.tokenHeaderName").value("X-Auth-Token"))
+                .andExpect(jsonPath("$.auth.sessionTtlSeconds").value(604800))
                 .andExpect(jsonPath("$.ragTopK").doesNotExist())
                 .andExpect(jsonPath("$.apiKey").doesNotExist());
     }
@@ -73,6 +73,16 @@ class AgentRuntimeConfigControllerTest {
         @Primary
         JdbcOperations testJdbcOperations() {
             return mock(JdbcOperations.class);
+        }
+
+        @Bean
+        SessionTokenService sessionTokenService() {
+            return mock(SessionTokenService.class);
+        }
+
+        @Bean
+        UserSessionStore userSessionStore() {
+            return mock(UserSessionStore.class);
         }
     }
 }

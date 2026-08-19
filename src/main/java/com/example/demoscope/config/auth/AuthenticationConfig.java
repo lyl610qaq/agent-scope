@@ -1,8 +1,12 @@
 package com.example.demoscope.config.auth;
 
 import com.example.demoscope.biz.auth.AnonymousCurrentUserProvider;
+import com.example.demoscope.biz.auth.BearerTokenExtractor;
 import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.biz.auth.LocalCurrentUserProvider;
 import com.example.demoscope.constant.auth.AuthConstants;
+import com.example.demoscope.domain.user.SessionTokenService;
+import com.example.demoscope.domain.user.UserSessionStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -30,5 +34,29 @@ public class AuthenticationConfig {
                 properties.getAnonymousUserId());
         return new AnonymousCurrentUserProvider(
                 properties.getAnonymousUserId());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(BearerTokenExtractor.class)
+    BearerTokenExtractor bearerTokenExtractor(AuthProperties properties) {
+        return new BearerTokenExtractor(properties.getTokenHeader());
+    }
+
+    @Bean
+    @ConditionalOnProperty(
+            name = AuthConstants.AUTH_ENABLED_PROPERTY,
+            havingValue = "true",
+            matchIfMissing = true)
+    @ConditionalOnMissingBean(CurrentUserProvider.class)
+    CurrentUserProvider localCurrentUserProvider(
+            BearerTokenExtractor tokenExtractor,
+            SessionTokenService tokenService,
+            UserSessionStore sessionStore,
+            AuthProperties properties) {
+        return new LocalCurrentUserProvider(
+                tokenExtractor,
+                tokenService,
+                sessionStore,
+                properties.getSessionTtl());
     }
 }

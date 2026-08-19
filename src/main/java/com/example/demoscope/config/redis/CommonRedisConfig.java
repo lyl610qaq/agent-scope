@@ -55,7 +55,7 @@ public class CommonRedisConfig {
             String username,
             String password) {
         Config config = new Config();
-        config.setCodec(ruoyiCodec());
+        config.setCodec(redisCodec());
         SingleServerConfig server = config.useSingleServer()
                 .setAddress("redis://" + host + ":" + port)
                 .setDatabase(database);
@@ -68,7 +68,7 @@ public class CommonRedisConfig {
         return config;
     }
 
-    private static CompositeCodec ruoyiCodec() {
+    private static CompositeCodec redisCodec() {
         ObjectMapper objectMapper = new ObjectMapper();
         objectMapper.registerModule(new JavaTimeModule());
         objectMapper.setVisibility(

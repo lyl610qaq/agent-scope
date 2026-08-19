@@ -3,14 +3,17 @@ package com.example.demoscope.controller.interview;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import com.example.demoscope.biz.auth.BearerTokenExtractor;
-import com.example.demoscope.biz.auth.RuoyiCurrentUserProvider;
+import com.example.demoscope.biz.auth.LocalCurrentUserProvider;
+import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.biz.interview.DefaultInterviewUserProvider;
 import com.example.demoscope.biz.interview.InterviewUserProvider;
 import com.example.demoscope.common.tool.ToolCallEventSink;
@@ -20,16 +23,21 @@ import com.example.demoscope.domain.interview.InterviewQuestion;
 import com.example.demoscope.domain.interview.InterviewSession;
 import com.example.demoscope.domain.interview.InterviewSnapshot;
 import com.example.demoscope.domain.request.RequestMetadata;
+import com.example.demoscope.domain.user.SessionTokenService;
+import com.example.demoscope.domain.user.UserSessionStore;
 import com.example.demoscope.service.interview.InterviewStreamingFacade;
 import com.example.demoscope.service.interview.StreamedInterviewResult;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.time.Duration;
 import java.time.Clock;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -45,7 +53,7 @@ class InterviewWebSocketHandlerTest {
     private RequestMetadata lastMetadata;
 
     @Test
-    void streamsCreateActionTextAndSnapshotWithRuoyiTokenUserId() throws Exception {
+    void streamsCreateActionTextAndSnapshotWithLocalTokenUserId() throws Exception {
         InterviewStreamingFacade facade = mock(InterviewStreamingFacade.class);
         whenCreateReturns(facade, new StreamedInterviewResult(
                 "第一题：请介绍 JVM 内存模型。",
@@ -198,7 +206,7 @@ class InterviewWebSocketHandlerTest {
         whenCreateReturns(facade, "anonymous:browser-session-1", new StreamedInterviewResult("question", activeSnapshot()));
         InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
                 facade,
-                interviewProvider(token -> "user-42"),
+                anonymousInterviewProvider(),
                 new InterviewResponseMapper(),
                 objectMapper,
                 clock);
@@ -272,12 +280,30 @@ class InterviewWebSocketHandlerTest {
     }
 
     private InterviewUserProvider interviewProvider(
-            com.example.demoscope.common.ruoyi.SaTokenFacade facade) {
+            Function<String, String> resolver) {
+        SessionTokenService tokenService = mock(SessionTokenService.class);
+        UserSessionStore sessionStore = mock(UserSessionStore.class);
+        when(tokenService.digest(anyString()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(sessionStore.findUserIdAndRefresh(
+                anyString(), any(Duration.class)))
+                .thenAnswer(invocation -> Optional.ofNullable(
+                        resolver.apply(invocation.getArgument(0))));
         return new DefaultInterviewUserProvider(
-                new RuoyiCurrentUserProvider(
+                new LocalCurrentUserProvider(
                         new BearerTokenExtractor("Authorization"),
-                        facade),
-                "anonymous");
+                        tokenService,
+                        sessionStore,
+                        Duration.ofDays(7)),
+                "anonymous",
+                true);
+    }
+
+    private InterviewUserProvider anonymousInterviewProvider() {
+        return new DefaultInterviewUserProvider(
+                mock(CurrentUserProvider.class),
+                "anonymous",
+                false);
     }
 
     private void whenCreateReturns(

@@ -71,7 +71,7 @@ public class InterviewConfig {
         return new DefaultInterviewUserProvider(
                 currentUserProvider,
                 authProperties.getAnonymousUserId(),
-                authProperties.getRuoyi().getTokenName());
+                authProperties.isEnabled());
     }
 
     @Bean

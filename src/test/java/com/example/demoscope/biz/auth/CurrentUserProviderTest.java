@@ -3,82 +3,95 @@ package com.example.demoscope.biz.auth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.example.demoscope.common.ruoyi.SaTokenFacade;
 import com.example.demoscope.domain.auth.AuthenticationServiceUnavailableException;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
+import com.example.demoscope.domain.user.SessionTokenService;
+import com.example.demoscope.domain.user.UserSessionStore;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Duration;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class CurrentUserProviderTest {
 
+    private static final Duration TTL = Duration.ofDays(7);
+
+    private SessionTokenService tokenService;
+    private UserSessionStore sessionStore;
+    private LocalCurrentUserProvider provider;
+
+    @BeforeEach
+    void setUp() {
+        tokenService = mock(SessionTokenService.class);
+        sessionStore = mock(UserSessionStore.class);
+        provider = new LocalCurrentUserProvider(
+                new BearerTokenExtractor("Authorization"),
+                tokenService,
+                sessionStore,
+                TTL);
+    }
+
     @Test
     void anonymousProviderIgnoresHttpAndWebSocketTokens() {
-        AnonymousCurrentUserProvider provider =
+        AnonymousCurrentUserProvider anonymous =
                 new AnonymousCurrentUserProvider(" anonymous-test ");
 
         assertEquals(
                 "anonymous-test",
-                provider.requireUserId(mock(HttpServletRequest.class)));
-        assertEquals(
-                "anonymous-test",
-                provider.requireUserId("attacker-token"));
+                anonymous.requireUserId(mock(HttpServletRequest.class)));
+        assertEquals("anonymous-test", anonymous.requireUserId("attacker-token"));
     }
 
     @Test
-    void ruoyiProviderAcceptsBearerAndRawTokens() {
-        RuoyiCurrentUserProvider provider = provider(token ->
-                switch (token) {
-                    case "token-1" -> "user-1";
-                    case "token-2" -> 42L;
-                    default -> null;
-                });
+    void localProviderRefreshesSessionAndReturnsUserId() {
+        when(tokenService.digest("token-1")).thenReturn("digest-1");
+        when(sessionStore.findUserIdAndRefresh("digest-1", TTL))
+                .thenReturn(Optional.of("user-1"));
 
         assertEquals("user-1", provider.requireUserId("Bearer token-1"));
-        assertEquals("42", provider.requireUserId("token-2"));
+
+        verify(sessionStore).findUserIdAndRefresh("digest-1", TTL);
     }
 
     @Test
-    void ruoyiProviderReadsConfiguredHttpHeader() {
+    void localProviderReadsConfiguredHttpHeader() {
         HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getHeader("X-RuoYi-Token"))
-                .thenReturn("Bearer token-1");
-        RuoyiCurrentUserProvider provider = new RuoyiCurrentUserProvider(
-                new BearerTokenExtractor("X-RuoYi-Token"),
-                token -> "user-1");
+        when(request.getHeader("Authorization")).thenReturn("Bearer token-1");
+        when(tokenService.digest("token-1")).thenReturn("digest-1");
+        when(sessionStore.findUserIdAndRefresh("digest-1", TTL))
+                .thenReturn(Optional.of("user-1"));
 
         assertEquals("user-1", provider.requireUserId(request));
     }
 
     @Test
-    void ruoyiProviderSeparatesInvalidTokenFromInfrastructureFailure() {
-        RuoyiCurrentUserProvider invalid = provider(token -> null);
+    void separatesInvalidTokenFromInfrastructureFailure() {
+        when(tokenService.digest("invalid")).thenReturn("digest-invalid");
+        when(sessionStore.findUserIdAndRefresh("digest-invalid", TTL))
+                .thenReturn(Optional.empty());
         assertThrows(
                 UnauthenticatedUserException.class,
-                () -> invalid.requireUserId("Bearer invalid"));
+                () -> provider.requireUserId("Bearer invalid"));
 
-        RuoyiCurrentUserProvider unavailable = provider(token -> {
-            throw new IllegalStateException("redis down");
-        });
+        when(tokenService.digest("valid-looking-token")).thenReturn("digest-2");
+        when(sessionStore.findUserIdAndRefresh("digest-2", TTL))
+                .thenThrow(new IllegalStateException("redis down"));
         assertThrows(
                 AuthenticationServiceUnavailableException.class,
-                () -> unavailable.requireUserId("valid-looking-token"));
+                () -> provider.requireUserId("valid-looking-token"));
     }
 
     @Test
-    void ruoyiProviderRejectsMissingTokenBeforeCallingFacade() {
-        SaTokenFacade facade = mock(SaTokenFacade.class);
-        RuoyiCurrentUserProvider provider = provider(facade);
-
+    void rejectsMissingTokenBeforeHashing() {
         assertThrows(
                 UnauthenticatedUserException.class,
                 () -> provider.requireUserId("  "));
-    }
 
-    private RuoyiCurrentUserProvider provider(SaTokenFacade facade) {
-        return new RuoyiCurrentUserProvider(
-                new BearerTokenExtractor("Authorization"),
-                facade);
+        verifyNoInteractions(tokenService, sessionStore);
     }
 }

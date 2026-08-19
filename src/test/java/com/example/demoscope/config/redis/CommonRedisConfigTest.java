@@ -21,7 +21,7 @@ import org.springframework.boot.ApplicationRunner;
 class CommonRedisConfigTest {
 
     @Test
-    void createsRuoYiCompatibleSingleServerConfig() {
+    void createsApplicationSingleServerConfig() {
         Config config = CommonRedisConfig.redissonConfig(
                 "localhost",
                 6379,

@@ -1,7 +1,6 @@
 package com.example.demoscope.biz.interview;
 
 import com.example.demoscope.biz.auth.CurrentUserProvider;
-import com.example.demoscope.constant.auth.AuthConstants;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Objects;
 import org.springframework.util.StringUtils;
@@ -12,30 +11,21 @@ public final class DefaultInterviewUserProvider implements InterviewUserProvider
 
     private final CurrentUserProvider delegate;
     private final String anonymousUserId;
-    private final String tokenHeaderName;
-
-    public DefaultInterviewUserProvider(
-            CurrentUserProvider delegate,
-            String anonymousUserId) {
-        this(
-                delegate,
-                anonymousUserId,
-                AuthConstants.DEFAULT_TOKEN_HEADER);
-    }
+    private final boolean authEnabled;
 
     public DefaultInterviewUserProvider(
             CurrentUserProvider delegate,
             String anonymousUserId,
-            String tokenHeaderName) {
+            boolean authEnabled) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
         this.anonymousUserId = requireText(anonymousUserId, "anonymousUserId");
-        this.tokenHeaderName = requireText(tokenHeaderName, "tokenHeaderName");
+        this.authEnabled = authEnabled;
     }
 
     @Override
     public String requireUserId(HttpServletRequest request) {
         Objects.requireNonNull(request, "request");
-        if (StringUtils.hasText(request.getHeader(tokenHeaderName))) {
+        if (authEnabled) {
             return delegate.requireUserId(request);
         }
         return anonymousUserId(request.getHeader(SESSION_HEADER));
@@ -45,7 +35,7 @@ public final class DefaultInterviewUserProvider implements InterviewUserProvider
     public String requireUserId(
             String rawToken,
             String anonymousSessionId) {
-        if (StringUtils.hasText(rawToken)) {
+        if (authEnabled) {
             return delegate.requireUserId(rawToken);
         }
         return anonymousUserId(anonymousSessionId);
