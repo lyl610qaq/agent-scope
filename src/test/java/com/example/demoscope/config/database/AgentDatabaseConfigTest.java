@@ -41,10 +41,31 @@ class AgentDatabaseConfigTest {
                 .withPropertyValues(
                         "agentscope.user.enabled=false",
                         "agentscope.interview.enabled=false",
-                        "agentscope.pgvector.enabled=false")
+                        "agentscope.pgvector.enabled=false",
+                        "agentscope.evidence-analysis.enabled=false")
                 .run(context -> {
                     assertThat(context).doesNotHaveBean(DataSource.class);
                     assertThat(context).doesNotHaveBean(JdbcOperations.class);
+                });
+    }
+
+    @Test
+    void createsDatabaseStackWhenOnlyEvidenceAnalysisIsEnabled() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(AgentDatabaseConfig.class)
+                .withPropertyValues(
+                        "agentscope.user.enabled=false",
+                        "agentscope.interview.enabled=false",
+                        "agentscope.pgvector.enabled=false",
+                        "agentscope.evidence-analysis.enabled=true",
+                        "agentscope.database.url=jdbc:postgresql://localhost:5432/agentscope",
+                        "agentscope.database.username=postgres",
+                        "agentscope.database.password=")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(DataSource.class);
+                    assertThat(context).hasSingleBean(JdbcOperations.class);
+                    assertThat(context)
+                            .hasSingleBean(TransactionOperations.class);
                 });
     }
 }

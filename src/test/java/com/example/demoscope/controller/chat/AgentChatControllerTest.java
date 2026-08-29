@@ -39,7 +39,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "agentscope.openai.api-key=",
         "agentscope.interview.enabled=false",
-        "agentscope.user.enabled=false"
+        "agentscope.user.enabled=false",
+        "agentscope.evidence-analysis.enabled=false"
 })
 @AutoConfigureMockMvc
 @Import(TestRedissonConfig.class)

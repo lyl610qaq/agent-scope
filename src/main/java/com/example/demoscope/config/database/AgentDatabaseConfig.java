@@ -19,7 +19,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ConditionalOnExpression(
         "${agentscope.user.enabled:true} || "
                 + "${agentscope.interview.enabled:false} || "
-                + "${agentscope.pgvector.enabled:false}")
+                + "${agentscope.pgvector.enabled:false} || "
+                + "${agentscope.evidence-analysis.enabled:true}")
 public class AgentDatabaseConfig {
 
     @Bean("agentPostgresDataSource")

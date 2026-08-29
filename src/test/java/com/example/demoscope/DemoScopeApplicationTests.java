@@ -1,6 +1,7 @@
 package com.example.demoscope;
 
 import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
 import com.example.demoscope.domain.rag.RetrievalSettings;
 import com.example.demoscope.service.user.UserAuthService;
 import com.example.demoscope.testsupport.TestRedissonConfig;
@@ -39,6 +40,9 @@ class DemoScopeApplicationTests {
     @Autowired
     private CurrentUserProvider currentUserProvider;
 
+    @Autowired
+    private EvidenceAnalysisPipeline evidenceAnalysisPipeline;
+
     @MockitoBean
     private JdbcOperations jdbcOperations;
 
@@ -46,6 +50,7 @@ class DemoScopeApplicationTests {
     void contextLoads() {
         assertNotNull(userAuthService);
         assertNotNull(currentUserProvider);
+        assertNotNull(evidenceAnalysisPipeline);
     }
 
     @Test

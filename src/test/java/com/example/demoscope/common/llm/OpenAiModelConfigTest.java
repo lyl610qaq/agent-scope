@@ -11,7 +11,8 @@ import org.springframework.context.annotation.Import;
 @SpringBootTest(properties = {
         "AGENTSCOPE_OPENAI_MODEL_NAME=Pro/zai-org/GLM-4.7",
         "agentscope.interview.enabled=false",
-        "agentscope.user.enabled=false"
+        "agentscope.user.enabled=false",
+        "agentscope.evidence-analysis.enabled=false"
 })
 @Import(TestRedissonConfig.class)
 class OpenAiModelConfigTest {
