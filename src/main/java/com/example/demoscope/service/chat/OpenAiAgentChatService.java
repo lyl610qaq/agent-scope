@@ -1,5 +1,6 @@
 package com.example.demoscope.service.chat;
 
+import com.example.demoscope.biz.chat.ChatEvidenceAnalyzer;
 import com.example.demoscope.biz.chat.PromptContextBuilder;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
 import com.example.demoscope.common.llm.ModelCallPurpose;
@@ -9,6 +10,8 @@ import com.example.demoscope.common.llm.TokenUsageContextHolder;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.common.tool.ToolCallContext;
 import com.example.demoscope.common.tool.ToolCallEventSink;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisEventSink;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisResult;
 import com.example.demoscope.service.memory.MemoryOrchestrator;
 import com.example.demoscope.domain.memory.MemoryContext;
 import java.time.Clock;
@@ -20,6 +23,7 @@ public class OpenAiAgentChatService implements AgentChatService {
 
     private final ToolCallingModelService modelService;
     private final MemoryOrchestrator memoryOrchestrator;
+    private final ChatEvidenceAnalyzer chatEvidenceAnalyzer;
     private final PromptContextBuilder promptContextBuilder;
     private final String systemPrompt;
     private final Clock clock;
@@ -27,11 +31,13 @@ public class OpenAiAgentChatService implements AgentChatService {
     public OpenAiAgentChatService(
             ToolCallingModelService modelService,
             MemoryOrchestrator memoryOrchestrator,
+            ChatEvidenceAnalyzer chatEvidenceAnalyzer,
             PromptContextBuilder promptContextBuilder,
             @Value("${agentscope.chat.system-prompt:You are a helpful AI assistant.}") String systemPrompt,
             Clock clock) {
         this.modelService = modelService;
         this.memoryOrchestrator = memoryOrchestrator;
+        this.chatEvidenceAnalyzer = chatEvidenceAnalyzer;
         this.promptContextBuilder = promptContextBuilder;
         this.systemPrompt = systemPrompt;
         this.clock = clock;
@@ -53,9 +59,17 @@ public class OpenAiAgentChatService implements AgentChatService {
                                             userId,
                                             conversationId,
                                             message);
+                            EvidenceAnalysisResult evidence =
+                                    chatEvidenceAnalyzer.analyze(
+                                            userId,
+                                            conversationId,
+                                            message,
+                                            memoryContext,
+                                            EvidenceAnalysisEventSink.noop());
                             String modelPrompt = promptContextBuilder.build(
                                     systemPrompt,
                                     memoryContext,
+                                    evidence,
                                     message);
                             ToolCallContext toolCallContext =
                                     new ToolCallContext(

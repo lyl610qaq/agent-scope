@@ -1,6 +1,7 @@
 package com.example.demoscope.service.chat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -9,10 +10,11 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.example.demoscope.biz.chat.PromptContextBuilder;
+import com.example.demoscope.biz.chat.ChatEvidenceAnalyzer;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
 import com.example.demoscope.common.llm.ModelCallPurpose;
 import com.example.demoscope.common.llm.ModelCallPurposeContextHolder;
@@ -20,6 +22,7 @@ import com.example.demoscope.common.llm.TokenUsageContext;
 import com.example.demoscope.common.llm.TokenUsageContextHolder;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.common.tool.ToolCallContext;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisEventSink;
 import com.example.demoscope.domain.memory.MemoryContext;
 import com.example.demoscope.domain.request.RequestMetadata;
 import com.example.demoscope.domain.rag.KnowledgeChunk;
@@ -31,6 +34,7 @@ import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 class OpenAiAgentChatServiceMemoryTest {
 
@@ -40,7 +44,9 @@ class OpenAiAgentChatServiceMemoryTest {
         MemoryContext context = new MemoryContext(
                 List.of(),
                 List.of(),
-                List.of(new KnowledgeChunk("guide.md", "AgentScope knowledge")));
+                List.of(new KnowledgeChunk(
+                        "guide.md",
+                        "raw recall must not leak")));
         when(orchestrator.prepare("user-42", "conversation-a", "question")).thenReturn(context);
         AtomicReference<String> systemPrompt = new AtomicReference<>();
         AtomicReference<String> userPrompt = new AtomicReference<>();
@@ -63,6 +69,15 @@ class OpenAiAgentChatServiceMemoryTest {
         }).when(orchestrator).recordTurn(
                 "user-42", "conversation-a", "question", "answer");
         ToolCallingModelService model = mock(ToolCallingModelService.class);
+        ChatEvidenceAnalyzer analyzer = mock(ChatEvidenceAnalyzer.class);
+        when(analyzer.analyze(
+                eq("user-42"),
+                eq("conversation-a"),
+                eq("question"),
+                eq(context),
+                any(EvidenceAnalysisEventSink.class)))
+                .thenReturn(ChatEvidenceTestFixtures.analyzedEvidence(
+                        "AgentScope knowledge"));
         when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
                 .thenAnswer(invocation -> {
                     systemPrompt.set(invocation.getArgument(0));
@@ -74,7 +89,8 @@ class OpenAiAgentChatServiceMemoryTest {
         OpenAiAgentChatService service = new OpenAiAgentChatService(
                 model,
                 orchestrator,
-                new PromptContextBuilder(),
+                analyzer,
+                ChatEvidenceTestFixtures.promptBuilder(),
                 "You are a helpful AI assistant.",
                 fixedClock());
 
@@ -83,6 +99,7 @@ class OpenAiAgentChatServiceMemoryTest {
         assertEquals("answer", answer);
         assertEquals("You are a helpful AI assistant.", systemPrompt.get());
         assertTrue(userPrompt.get().contains("AgentScope knowledge"));
+        assertFalse(userPrompt.get().contains("raw recall must not leak"));
         assertEquals("CHAT", tokenUsageContext.get().businessType());
         assertEquals("user-42", tokenUsageContext.get().userId());
         assertEquals("conversation-a", tokenUsageContext.get().conversationId());
@@ -95,6 +112,21 @@ class OpenAiAgentChatServiceMemoryTest {
                 ModelCallPurposeContextHolder.current());
         verify(model).generate(eq("You are a helpful AI assistant."), anyString(), any(ToolCallContext.class));
         verify(orchestrator).recordTurn("user-42", "conversation-a", "question", "answer");
+        InOrder order = inOrder(orchestrator, analyzer, model);
+        order.verify(orchestrator).prepare(
+                "user-42", "conversation-a", "question");
+        order.verify(analyzer).analyze(
+                eq("user-42"),
+                eq("conversation-a"),
+                eq("question"),
+                eq(context),
+                any(EvidenceAnalysisEventSink.class));
+        order.verify(model).generate(
+                eq("You are a helpful AI assistant."),
+                anyString(),
+                any(ToolCallContext.class));
+        order.verify(orchestrator).recordTurn(
+                "user-42", "conversation-a", "question", "answer");
     }
 
     @Test
@@ -104,6 +136,15 @@ class OpenAiAgentChatServiceMemoryTest {
                 .thenReturn(new MemoryContext(List.of(), List.of(), List.of()));
         AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
         ToolCallingModelService model = mock(ToolCallingModelService.class);
+        ChatEvidenceAnalyzer analyzer = mock(ChatEvidenceAnalyzer.class);
+        when(analyzer.analyze(
+                eq("user-42"),
+                eq("conversation-a"),
+                eq("question"),
+                any(MemoryContext.class),
+                any(EvidenceAnalysisEventSink.class)))
+                .thenReturn(ChatEvidenceTestFixtures.analyzedEvidence(
+                        "selected evidence"));
         when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
                 .thenAnswer(invocation -> {
                     modelPurpose.set(ModelCallPurposeContextHolder.current());
@@ -112,7 +153,8 @@ class OpenAiAgentChatServiceMemoryTest {
         OpenAiAgentChatService service = new OpenAiAgentChatService(
                 model,
                 orchestrator,
-                new PromptContextBuilder(),
+                analyzer,
+                ChatEvidenceTestFixtures.promptBuilder(),
                 "You are a helpful AI assistant.",
                 fixedClock());
 

@@ -2,20 +2,13 @@ package com.example.demoscope.biz.chat;
 
 import com.example.demoscope.biz.evidence.EvidencePromptRenderer;
 import com.example.demoscope.domain.evidence.EvidenceAnalysisResult;
-import com.example.demoscope.domain.evidence.EvidenceAnalysisStatus;
 import com.example.demoscope.domain.memory.MemoryContext;
 import com.example.demoscope.domain.memory.MemoryTurn;
-import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 
 public class PromptContextBuilder {
 
     private final EvidencePromptRenderer evidencePromptRenderer;
-
-    public PromptContextBuilder() {
-        this(new EvidencePromptRenderer());
-    }
 
     public PromptContextBuilder(
             EvidencePromptRenderer evidencePromptRenderer) {
@@ -56,25 +49,6 @@ public class PromptContextBuilder {
                 evidencePromptRenderer.render(evidenceAnalysis).trim());
         prompt.append("User question:\n").append(userMessage);
         return prompt.toString();
-    }
-
-    public String build(
-            String systemInstructions,
-            MemoryContext context,
-            String userMessage) {
-        EvidenceAnalysisResult empty = new EvidenceAnalysisResult(
-                UUID.randomUUID(),
-                EvidenceAnalysisStatus.EMPTY,
-                "",
-                List.of(),
-                List.of(),
-                List.of(),
-                List.of(),
-                null,
-                0,
-                null,
-                null);
-        return build(systemInstructions, context, empty, userMessage);
     }
 
     private void appendSection(

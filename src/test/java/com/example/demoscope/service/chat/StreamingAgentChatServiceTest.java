@@ -1,17 +1,19 @@
 package com.example.demoscope.service.chat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.example.demoscope.biz.chat.PromptContextBuilder;
+import com.example.demoscope.biz.chat.ChatEvidenceAnalyzer;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
 import com.example.demoscope.common.llm.ModelCallPurpose;
 import com.example.demoscope.common.llm.ModelCallPurposeContextHolder;
@@ -19,6 +21,7 @@ import com.example.demoscope.common.llm.TokenUsageContext;
 import com.example.demoscope.common.llm.TokenUsageContextHolder;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.common.tool.ToolCallContext;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisEventSink;
 import com.example.demoscope.domain.memory.MemoryContext;
 import com.example.demoscope.domain.request.RequestMetadata;
 import com.example.demoscope.domain.rag.KnowledgeChunk;
@@ -31,17 +34,21 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 class StreamingAgentChatServiceTest {
 
     @Test
     void streamsModelDeltasAndRecordsCompletedAnswer() {
         MemoryOrchestrator orchestrator = mock(MemoryOrchestrator.class);
+        MemoryContext memoryContext = new MemoryContext(
+                List.of(),
+                List.of(),
+                List.of(new KnowledgeChunk(
+                        "guide.md",
+                        "raw recall must not leak")));
         when(orchestrator.prepare("user-42", "conversation-a", "question"))
-                .thenReturn(new MemoryContext(
-                        List.of(),
-                        List.of(),
-                        List.of(new KnowledgeChunk("guide.md", "AgentScope knowledge"))));
+                .thenReturn(memoryContext);
 
         AtomicReference<String> systemPrompt = new AtomicReference<>();
         AtomicReference<String> userPrompt = new AtomicReference<>();
@@ -54,12 +61,7 @@ class StreamingAgentChatServiceTest {
                 .thenAnswer(invocation -> {
                     prepareMetadata.set(RequestMetadataContextHolder.current()
                             .orElseThrow());
-                    return new MemoryContext(
-                            List.of(),
-                            List.of(),
-                            List.of(new KnowledgeChunk(
-                                    "guide.md",
-                                    "AgentScope knowledge")));
+                    return memoryContext;
                 });
         org.mockito.Mockito.doAnswer(invocation -> {
             recordMetadata.set(RequestMetadataContextHolder.current()
@@ -69,6 +71,15 @@ class StreamingAgentChatServiceTest {
         }).when(orchestrator).recordTurn(
                 "user-42", "conversation-a", "question", "hello world");
         ToolCallingModelService model = mock(ToolCallingModelService.class);
+        ChatEvidenceAnalyzer analyzer = mock(ChatEvidenceAnalyzer.class);
+        when(analyzer.analyze(
+                eq("user-42"),
+                eq("conversation-a"),
+                eq("question"),
+                eq(memoryContext),
+                any(EvidenceAnalysisEventSink.class)))
+                .thenReturn(ChatEvidenceTestFixtures.analyzedEvidence(
+                        "AgentScope knowledge"));
         when(model.generateStream(anyString(), anyString(), any(ToolCallContext.class), any()))
                 .thenAnswer(invocation -> {
                     systemPrompt.set(invocation.getArgument(0));
@@ -83,7 +94,8 @@ class StreamingAgentChatServiceTest {
         StreamingAgentChatService service = new StreamingAgentChatService(
                 model,
                 orchestrator,
-                new PromptContextBuilder(),
+                analyzer,
+                ChatEvidenceTestFixtures.promptBuilder(),
                 "You are a helpful AI assistant.",
                 fixedClock());
 
@@ -94,6 +106,7 @@ class StreamingAgentChatServiceTest {
         assertEquals(List.of("hello", " world"), deltas);
         assertEquals("You are a helpful AI assistant.", systemPrompt.get());
         assertTrue(userPrompt.get().contains("AgentScope knowledge"));
+        assertFalse(userPrompt.get().contains("raw recall must not leak"));
         assertEquals("CHAT", tokenUsageContext.get().businessType());
         assertEquals("user-42", tokenUsageContext.get().userId());
         assertEquals("conversation-a", tokenUsageContext.get().conversationId());
@@ -110,6 +123,22 @@ class StreamingAgentChatServiceTest {
                 any(ToolCallContext.class),
                 any());
         verify(orchestrator).recordTurn("user-42", "conversation-a", "question", "hello world");
+        InOrder order = inOrder(orchestrator, analyzer, model);
+        order.verify(orchestrator).prepare(
+                "user-42", "conversation-a", "question");
+        order.verify(analyzer).analyze(
+                eq("user-42"),
+                eq("conversation-a"),
+                eq("question"),
+                eq(memoryContext),
+                any(EvidenceAnalysisEventSink.class));
+        order.verify(model).generateStream(
+                eq("You are a helpful AI assistant."),
+                anyString(),
+                any(ToolCallContext.class),
+                any());
+        order.verify(orchestrator).recordTurn(
+                "user-42", "conversation-a", "question", "hello world");
     }
 
     @Test
@@ -119,6 +148,15 @@ class StreamingAgentChatServiceTest {
                 .thenReturn(new MemoryContext(List.of(), List.of(), List.of()));
         AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
         ToolCallingModelService model = mock(ToolCallingModelService.class);
+        ChatEvidenceAnalyzer analyzer = mock(ChatEvidenceAnalyzer.class);
+        when(analyzer.analyze(
+                eq("user-42"),
+                eq("conversation-a"),
+                eq("question"),
+                any(MemoryContext.class),
+                any(EvidenceAnalysisEventSink.class)))
+                .thenReturn(ChatEvidenceTestFixtures.analyzedEvidence(
+                        "selected evidence"));
         when(model.generateStream(anyString(), anyString(), any(ToolCallContext.class), any()))
                 .thenAnswer(invocation -> {
                     modelPurpose.set(ModelCallPurposeContextHolder.current());
@@ -129,7 +167,8 @@ class StreamingAgentChatServiceTest {
         StreamingAgentChatService service = new StreamingAgentChatService(
                 model,
                 orchestrator,
-                new PromptContextBuilder(),
+                analyzer,
+                ChatEvidenceTestFixtures.promptBuilder(),
                 "You are a helpful AI assistant.",
                 fixedClock());
 
