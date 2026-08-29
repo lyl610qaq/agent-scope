@@ -5,6 +5,7 @@ import com.example.demoscope.biz.chat.ChatEvidenceAnalyzer;
 import com.example.demoscope.biz.chat.ChatEvidenceMapper;
 import com.example.demoscope.biz.chat.PromptContextBuilder;
 import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
+import com.example.demoscope.biz.evidence.EvidencePromptRenderer;
 import com.example.demoscope.common.embedding.EmbeddingClient;
 import com.example.demoscope.common.jdbc.JdbcTokenUsageRecorder;
 import com.example.demoscope.domain.rag.KnowledgeRetriever;
@@ -125,8 +126,9 @@ public class AgentMemoryConfig {
     }
 
     @Bean
-    PromptContextBuilder promptContextBuilder() {
-        return new PromptContextBuilder();
+    PromptContextBuilder promptContextBuilder(
+            EvidencePromptRenderer evidencePromptRenderer) {
+        return new PromptContextBuilder(evidencePromptRenderer);
     }
 
     @Bean
