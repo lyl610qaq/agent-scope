@@ -102,11 +102,14 @@ class AgentScopeChatTextModelToolCallTest {
                 definition("search_component_evidence"),
                 definition("query_rag_knowledge"));
 
-        OpenAiChatCompletion completion = model.complete(
-                List.of(
-                        OpenAiChatMessage.system("system"),
-                        OpenAiChatMessage.user("user")),
-                tools);
+        OpenAiChatCompletion completion =
+                ModelCallPurposeContextHolder.callWithPurpose(
+                        ModelCallPurpose.CHAT_RESPONSE,
+                        () -> model.complete(
+                                List.of(
+                                        OpenAiChatMessage.system("system"),
+                                        OpenAiChatMessage.user("user")),
+                                tools));
 
         JsonNode request = OBJECT_MAPPER.readTree(body.get());
         assertThat(request.path("stream").asBoolean()).isFalse();
@@ -131,6 +134,8 @@ class AgentScopeChatTextModelToolCallTest {
             assertThat(record.completionTokens()).isEqualTo(4);
             assertThat(record.totalTokens()).isEqualTo(14);
             assertThat(record.status()).isEqualTo("SUCCESS");
+            assertThat(record.purpose())
+                    .isEqualTo(ModelCallPurpose.CHAT_RESPONSE);
         });
     }
 

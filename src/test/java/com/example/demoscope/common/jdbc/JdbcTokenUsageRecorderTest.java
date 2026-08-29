@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import com.example.demoscope.common.llm.ModelCallPurpose;
 import com.example.demoscope.common.llm.TokenUsageRecord;
 import java.time.Clock;
 import java.time.Instant;
@@ -27,6 +28,8 @@ class JdbcTokenUsageRecorderTest {
         recorder.initializeSchema();
 
         verify(jdbc).execute(org.mockito.ArgumentMatchers.contains("create table if not exists llm_call_records"));
+        verify(jdbc).execute(org.mockito.ArgumentMatchers.contains(
+                "alter table llm_call_records\nadd column if not exists purpose"));
         verify(jdbc).execute(org.mockito.ArgumentMatchers.contains("llm_call_records_user_time_idx"));
         verify(jdbc).execute(org.mockito.ArgumentMatchers.contains("llm_call_records_business_time_idx"));
         verify(jdbc).execute(org.mockito.ArgumentMatchers.contains("llm_call_records_conversation_idx"));
@@ -43,6 +46,7 @@ class JdbcTokenUsageRecorderTest {
                 "conversation-a",
                 "CHAT",
                 null,
+                ModelCallPurpose.EVIDENCE_ANALYSIS,
                 "test-model",
                 "https://api.example.com/v1",
                 "/chat/completions",
@@ -68,6 +72,7 @@ class JdbcTokenUsageRecorderTest {
                 eq("conversation-a"),
                 eq("CHAT"),
                 eq(null),
+                eq("EVIDENCE_ANALYSIS"),
                 eq("test-model"),
                 eq("https://api.example.com/v1"),
                 eq("/chat/completions"),

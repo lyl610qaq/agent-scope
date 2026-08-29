@@ -58,9 +58,18 @@ class AgentScopeChatTextModelTest {
                     clock);
             List<String> deltas = new ArrayList<>();
 
-            TokenUsageContextHolder.runWithContext(
-                    new TokenUsageContext("user-42", "conversation-a", "CHAT", "business-1"),
-                    () -> model.generateStream("system", "user", deltas::add));
+            ModelCallPurposeContextHolder.runWithPurpose(
+                    ModelCallPurpose.CHAT_RESPONSE,
+                    () -> TokenUsageContextHolder.runWithContext(
+                            new TokenUsageContext(
+                                    "user-42",
+                                    "conversation-a",
+                                    "CHAT",
+                                    "business-1"),
+                            () -> model.generateStream(
+                                    "system",
+                                    "user",
+                                    deltas::add)));
 
             assertEquals(List.of("hello", " world"), deltas);
             assertTrue(requestBody.get().contains("\"stream\":true"));
@@ -75,6 +84,7 @@ class AgentScopeChatTextModelTest {
             assertEquals("conversation-a", record.conversationId());
             assertEquals("CHAT", record.businessType());
             assertEquals("business-1", record.businessId());
+            assertEquals(ModelCallPurpose.CHAT_RESPONSE, record.purpose());
             assertEquals("test-model", record.modelName());
             assertEquals(true, record.streaming());
             assertEquals(7, record.promptTokens());
@@ -105,9 +115,15 @@ class AgentScopeChatTextModelTest {
                     recorder,
                     clock);
 
-            String answer = TokenUsageContextHolder.callWithContext(
-                    new TokenUsageContext("user-42", "conversation-a", "CHAT", null),
-                    () -> model.generate("system", "user"));
+            String answer = ModelCallPurposeContextHolder.callWithPurpose(
+                    ModelCallPurpose.CHAT_RESPONSE,
+                    () -> TokenUsageContextHolder.callWithContext(
+                            new TokenUsageContext(
+                                    "user-42",
+                                    "conversation-a",
+                                    "CHAT",
+                                    null),
+                            () -> model.generate("system", "user")));
 
             assertEquals("answer", answer);
             assertTrue(requestBody.get().contains("\"stream\":false"));
@@ -116,6 +132,7 @@ class AgentScopeChatTextModelTest {
             assertEquals(requestBody.get(), requestLogger.requestBodies.get(0));
             assertEquals(1, recorder.records.size());
             TokenUsageRecord record = recorder.records.get(0);
+            assertEquals(ModelCallPurpose.CHAT_RESPONSE, record.purpose());
             assertEquals("chatcmpl-1", record.responseId());
             assertEquals(3, record.promptTokens());
             assertEquals(4, record.completionTokens());

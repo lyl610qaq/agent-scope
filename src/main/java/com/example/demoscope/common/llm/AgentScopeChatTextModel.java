@@ -729,6 +729,7 @@ public class AgentScopeChatTextModel
                 context.conversationId(),
                 context.businessType(),
                 context.businessId(),
+                ModelCallPurposeContextHolder.current(),
                 modelName,
                 baseUri.toString(),
                 CHAT_COMPLETIONS_ENDPOINT,

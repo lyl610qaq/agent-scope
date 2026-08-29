@@ -9,6 +9,7 @@ public record TokenUsageRecord(
         String conversationId,
         String businessType,
         String businessId,
+        ModelCallPurpose purpose,
         String modelName,
         String providerBaseUrl,
         String endpoint,
@@ -24,4 +25,10 @@ public record TokenUsageRecord(
         String errorMessage,
         Instant startedAt,
         Instant completedAt) {
+
+    public TokenUsageRecord {
+        purpose = purpose == null
+                ? ModelCallPurpose.UNSPECIFIED
+                : purpose;
+    }
 }

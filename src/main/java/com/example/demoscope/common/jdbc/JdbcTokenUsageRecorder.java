@@ -25,6 +25,7 @@ public class JdbcTokenUsageRecorder implements TokenUsageRecorder {
                     conversation_id text,
                     business_type text not null,
                     business_id text,
+                    purpose text not null default 'UNSPECIFIED',
                     model_name text not null,
                     provider_base_url text not null,
                     endpoint text not null,
@@ -41,6 +42,10 @@ public class JdbcTokenUsageRecorder implements TokenUsageRecorder {
                     started_at timestamptz not null,
                     completed_at timestamptz
                 )
+                """);
+        jdbc.execute("""
+                alter table llm_call_records
+                add column if not exists purpose text not null default 'UNSPECIFIED'
                 """);
         jdbc.execute("""
                 create index if not exists llm_call_records_user_time_idx
@@ -66,6 +71,7 @@ public class JdbcTokenUsageRecorder implements TokenUsageRecorder {
                             conversation_id,
                             business_type,
                             business_id,
+                            purpose,
                             model_name,
                             provider_base_url,
                             endpoint,
@@ -81,13 +87,14 @@ public class JdbcTokenUsageRecorder implements TokenUsageRecorder {
                             error_message,
                             started_at,
                             completed_at
-                        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                 record.id(),
                 record.userId(),
                 record.conversationId(),
                 record.businessType(),
                 record.businessId(),
+                record.purpose().name(),
                 record.modelName(),
                 record.providerBaseUrl(),
                 record.endpoint(),
