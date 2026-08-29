@@ -76,6 +76,48 @@ class ApplicationPropertiesTest {
     }
 
     @Test
+    void evidenceAnalysisUsesLocalOllamaAndConfirmedLimitsByDefault()
+            throws Exception {
+        Properties properties = loadProperties();
+
+        assertEquals(
+                "${AGENTSCOPE_EVIDENCE_ANALYSIS_ENABLED:true}",
+                properties.getProperty("agentscope.evidence-analysis.enabled"));
+        assertEquals(
+                "${AGENTSCOPE_EVIDENCE_OLLAMA_BASE_URL:http://127.0.0.1:11434}",
+                properties.getProperty(
+                        "agentscope.evidence-analysis.ollama.base-url"));
+        assertEquals(
+                "${AGENTSCOPE_EVIDENCE_OLLAMA_MODEL:qwen3:8b}",
+                properties.getProperty(
+                        "agentscope.evidence-analysis.ollama.model"));
+        assertEquals(
+                "${AGENTSCOPE_EVIDENCE_OLLAMA_TIMEOUT:15s}",
+                properties.getProperty(
+                        "agentscope.evidence-analysis.ollama.timeout"));
+        assertEquals(
+                "${AGENTSCOPE_EVIDENCE_MAX_INPUT_ITEMS:20}",
+                properties.getProperty(
+                        "agentscope.evidence-analysis.max-input-items"));
+        assertEquals(
+                "${AGENTSCOPE_EVIDENCE_MAX_ITEM_CHARACTERS:3000}",
+                properties.getProperty(
+                        "agentscope.evidence-analysis.max-item-characters"));
+        assertEquals(
+                "${AGENTSCOPE_EVIDENCE_MAX_SELECTED_ITEMS:8}",
+                properties.getProperty(
+                        "agentscope.evidence-analysis.max-selected-items"));
+        assertEquals(
+                "${AGENTSCOPE_EVIDENCE_MIN_RELEVANCE_SCORE:0.55}",
+                properties.getProperty(
+                        "agentscope.evidence-analysis.min-relevance-score"));
+        assertEquals(
+                "${AGENTSCOPE_EVIDENCE_WEBSOCKET_EVENTS_ENABLED:true}",
+                properties.getProperty(
+                        "agentscope.evidence-analysis.websocket-events-enabled"));
+    }
+
+    @Test
     void databaseUsesSharedEnvironmentBackedPostgresqlConfiguration()
             throws Exception {
         Properties properties = loadProperties();
