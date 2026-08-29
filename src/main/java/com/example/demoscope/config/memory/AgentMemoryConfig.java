@@ -1,7 +1,10 @@
 package com.example.demoscope.config.memory;
 
 import com.example.demoscope.common.llm.AgentScopeChatTextModel;
+import com.example.demoscope.biz.chat.ChatEvidenceAnalyzer;
+import com.example.demoscope.biz.chat.ChatEvidenceMapper;
 import com.example.demoscope.biz.chat.PromptContextBuilder;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
 import com.example.demoscope.common.embedding.EmbeddingClient;
 import com.example.demoscope.common.jdbc.JdbcTokenUsageRecorder;
 import com.example.demoscope.domain.rag.KnowledgeRetriever;
@@ -106,6 +109,19 @@ public class AgentMemoryConfig {
             ChatTextModel chatTextModel,
             ObjectMapper objectMapper) {
         return new ModelLongTermMemoryExtractor(chatTextModel, objectMapper);
+    }
+
+    @Bean
+    ChatEvidenceMapper chatEvidenceMapper() {
+        return new ChatEvidenceMapper();
+    }
+
+    @Bean
+    @ConditionalOnBean(EvidenceAnalysisPipeline.class)
+    ChatEvidenceAnalyzer chatEvidenceAnalyzer(
+            ChatEvidenceMapper mapper,
+            EvidenceAnalysisPipeline pipeline) {
+        return new ChatEvidenceAnalyzer(mapper, pipeline);
     }
 
     @Bean
