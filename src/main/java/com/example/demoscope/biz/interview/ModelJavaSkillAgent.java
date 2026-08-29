@@ -1,7 +1,7 @@
 package com.example.demoscope.biz.interview;
 
-import com.example.demoscope.biz.interview.InterviewTranscriptRenderer;
 import com.example.demoscope.common.llm.InterviewAiJsonClient;
+import java.util.Objects;
 
 public class ModelJavaSkillAgent implements InterviewTargetAgent {
 
@@ -26,9 +26,15 @@ public class ModelJavaSkillAgent implements InterviewTargetAgent {
             """;
 
     private final InterviewAiJsonClient aiClient;
+    private final InterviewTargetPromptBuilder promptBuilder;
 
-    public ModelJavaSkillAgent(InterviewAiJsonClient aiClient) {
-        this.aiClient = aiClient;
+    public ModelJavaSkillAgent(
+            InterviewAiJsonClient aiClient,
+            InterviewTargetPromptBuilder promptBuilder) {
+        this.aiClient = Objects.requireNonNull(aiClient, "aiClient");
+        this.promptBuilder = Objects.requireNonNull(
+                promptBuilder,
+                "promptBuilder");
     }
 
     @Override
@@ -40,38 +46,7 @@ public class ModelJavaSkillAgent implements InterviewTargetAgent {
     public InterviewAgentOutput run(AgentPromptContext context) {
         return aiClient.call(
                 SYSTEM_PROMPT,
-                targetPrompt(context),
+                promptBuilder.targetPrompt(context),
                 InterviewAgentOutput.class);
-    }
-
-    static String targetPrompt(AgentPromptContext context) {
-        return """
-                Task: %s
-                Direction: %s
-                Difficulty: %s
-                Main question number: %d
-                Current question: %s
-                Candidate answer: %s
-                Router focus: %s
-                Evidence:
-                %s
-                Transcript:
-                %s
-                """.formatted(
-                context.task().type(),
-                context.snapshot().session().direction(),
-                context.snapshot().session().difficulty(),
-                context.task().mainQuestionNumber(),
-                context.currentQuestion() == null
-                        ? ""
-                        : context.currentQuestion().text(),
-                context.candidateAnswer() == null
-                        ? ""
-                        : context.candidateAnswer(),
-                context.routerDecision() == null
-                        ? ""
-                        : context.routerDecision().suggestedFocus(),
-                context.ragEvidence(),
-                InterviewTranscriptRenderer.transcript(context.snapshot()));
     }
 }

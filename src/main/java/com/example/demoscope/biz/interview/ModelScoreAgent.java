@@ -1,7 +1,7 @@
 package com.example.demoscope.biz.interview;
 
-import com.example.demoscope.biz.interview.InterviewTranscriptRenderer;
 import com.example.demoscope.common.llm.InterviewAiJsonClient;
+import java.util.Objects;
 
 public class ModelScoreAgent implements InterviewTargetAgent {
 
@@ -21,9 +21,15 @@ public class ModelScoreAgent implements InterviewTargetAgent {
             """;
 
     private final InterviewAiJsonClient aiClient;
+    private final InterviewTargetPromptBuilder promptBuilder;
 
-    public ModelScoreAgent(InterviewAiJsonClient aiClient) {
-        this.aiClient = aiClient;
+    public ModelScoreAgent(
+            InterviewAiJsonClient aiClient,
+            InterviewTargetPromptBuilder promptBuilder) {
+        this.aiClient = Objects.requireNonNull(aiClient, "aiClient");
+        this.promptBuilder = Objects.requireNonNull(
+                promptBuilder,
+                "promptBuilder");
     }
 
     @Override
@@ -33,31 +39,9 @@ public class ModelScoreAgent implements InterviewTargetAgent {
 
     @Override
     public InterviewAgentOutput run(AgentPromptContext context) {
-        String reviewFeedback = context.task().reviewFeedback() == null
-                ? "None"
-                : context.task().reviewFeedback();
-        String prompt = """
-                Direction: %s
-                Difficulty: %s
-                Router focus: %s
-                Score review feedback:
-                %s
-                Evidence:
-                %s
-                Transcript:
-                %s
-                """.formatted(
-                context.snapshot().session().direction(),
-                context.snapshot().session().difficulty(),
-                context.routerDecision() == null
-                        ? ""
-                        : context.routerDecision().suggestedFocus(),
-                reviewFeedback,
-                context.ragEvidence(),
-                InterviewTranscriptRenderer.transcript(context.snapshot()));
         return aiClient.call(
                 SYSTEM_PROMPT,
-                prompt,
+                promptBuilder.scorePrompt(context),
                 InterviewAgentOutput.class);
     }
 }

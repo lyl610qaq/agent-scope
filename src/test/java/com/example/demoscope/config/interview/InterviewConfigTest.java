@@ -1,13 +1,17 @@
 package com.example.demoscope.config.interview;
 
 import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
+import com.example.demoscope.biz.evidence.EvidencePromptRenderer;
 import com.example.demoscope.biz.interview.AgenticInterviewAnswerEvaluator;
 import com.example.demoscope.biz.interview.AgenticInterviewQuestionGenerator;
 import com.example.demoscope.biz.interview.InterviewAgentOrchestrator;
+import com.example.demoscope.biz.interview.InterviewEvidenceMapper;
 import com.example.demoscope.biz.interview.InterviewMemoryManagerAgent;
 import com.example.demoscope.biz.interview.InterviewRagPlannerAgent;
 import com.example.demoscope.biz.interview.InterviewRouterAgent;
 import com.example.demoscope.biz.interview.InterviewUserProvider;
+import com.example.demoscope.biz.interview.InterviewTargetPromptBuilder;
 import com.example.demoscope.biz.interview.ScoreReviewAgent;
 import com.example.demoscope.biz.interview.ScoreReviewBiz;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
@@ -69,6 +73,10 @@ class InterviewConfigTest {
                             InterviewReportGenerator.class);
                     assertThat(context).hasSingleBean(
                             InterviewAgentOrchestrator.class);
+                    assertThat(context).hasSingleBean(
+                            InterviewEvidenceMapper.class);
+                    assertThat(context).hasSingleBean(
+                            InterviewTargetPromptBuilder.class);
                     assertThat(context).hasSingleBean(InterviewRouterAgent.class);
                     assertThat(context).hasSingleBean(
                             InterviewRagPlannerAgent.class);
@@ -124,6 +132,10 @@ class InterviewConfigTest {
                             .doesNotHaveBean(InterviewReportGenerator.class);
                     assertThat(context)
                             .doesNotHaveBean(InterviewAgentOrchestrator.class);
+                    assertThat(context)
+                            .doesNotHaveBean(InterviewEvidenceMapper.class);
+                    assertThat(context)
+                            .doesNotHaveBean(InterviewTargetPromptBuilder.class);
                     assertThat(context)
                             .doesNotHaveBean(InterviewRouterAgent.class);
                     assertThat(context)
@@ -215,6 +227,16 @@ class InterviewConfigTest {
         @Bean
         LongTermMemoryPolicy longTermMemoryPolicy() {
             return new LongTermMemoryPolicy();
+        }
+
+        @Bean
+        EvidenceAnalysisPipeline evidenceAnalysisPipeline() {
+            return mock(EvidenceAnalysisPipeline.class);
+        }
+
+        @Bean
+        EvidencePromptRenderer evidencePromptRenderer() {
+            return new EvidencePromptRenderer();
         }
 
         @Bean

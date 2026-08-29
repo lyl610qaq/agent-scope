@@ -13,6 +13,21 @@ import com.example.demoscope.biz.interview.RagQueryPlan;
 import com.example.demoscope.biz.interview.RouterDecision;
 import com.example.demoscope.biz.rag.InterviewEvidenceProvider;
 import com.example.demoscope.biz.memory.InterviewMemoryContextProvider;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPromptBuilder;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisResponseValidator;
+import com.example.demoscope.biz.evidence.EvidenceNormalizer;
+import com.example.demoscope.biz.evidence.EvidenceResultAssembler;
+import com.example.demoscope.biz.evidence.RuleBasedEvidenceFilter;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisFailureCode;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisModel;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisModelException;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisRecord;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisRecorder;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisSettings;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisStatus;
+import com.example.demoscope.domain.evidence.EvidenceModelRequest;
+import com.example.demoscope.domain.evidence.EvidenceModelResponse;
 import com.example.demoscope.domain.interview.InterviewMemoryWriter;
 import com.example.demoscope.domain.interview.InterviewQuestion;
 import com.example.demoscope.domain.interview.InterviewSession;
@@ -26,8 +41,11 @@ import com.example.demoscope.domain.memory.LongTermMemoryRepository;
 import com.example.demoscope.testsupport.memory.EmptyShortTermMemoryStore;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
+import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -38,6 +56,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 class InterviewAgentOrchestratorTest {
 
@@ -47,6 +67,8 @@ class InterviewAgentOrchestratorTest {
     private FakeMemoryProvider memoryProvider;
     private FakeMemoryManager memoryManager;
     private FakeMemoryWriter memoryWriter;
+    private RecordingEvidenceModel analysisModel;
+    private RecordingEvidenceRecorder analysisRecorder;
     private Map<InterviewAgentName, FakeTarget> targets;
     private InterviewAgentOrchestrator orchestrator;
 
@@ -58,6 +80,33 @@ class InterviewAgentOrchestratorTest {
         memoryProvider = new FakeMemoryProvider();
         memoryManager = new FakeMemoryManager();
         memoryWriter = new FakeMemoryWriter();
+        ObjectMapper objectMapper = new ObjectMapper();
+        analysisModel = new RecordingEvidenceModel(objectMapper);
+        analysisRecorder = new RecordingEvidenceRecorder();
+        EvidenceAnalysisSettings settings = new EvidenceAnalysisSettings(
+                true,
+                20,
+                3000,
+                8,
+                0.55);
+        EvidenceAnalysisPipeline analysisPipeline =
+                new EvidenceAnalysisPipeline(
+                        analysisModel,
+                        analysisRecorder,
+                        new EvidenceNormalizer(UUID::randomUUID),
+                        new RuleBasedEvidenceFilter(),
+                        new EvidenceAnalysisPromptBuilder(
+                                objectMapper,
+                                settings.maxItemCharacters()),
+                        new EvidenceAnalysisResponseValidator(
+                                objectMapper,
+                                settings.minRelevanceScore(),
+                                settings.maxSelectedItems()),
+                        new EvidenceResultAssembler(
+                                settings.maxSelectedItems()),
+                        settings,
+                        Clock.fixed(Instant.EPOCH, ZoneOffset.UTC),
+                        UUID::randomUUID);
         targets = new EnumMap<>(InterviewAgentName.class);
         for (InterviewAgentName name : InterviewAgentName.values()) {
             targets.put(name, new FakeTarget(name));
@@ -66,6 +115,8 @@ class InterviewAgentOrchestratorTest {
                 router,
                 planner,
                 evidenceProvider,
+                analysisPipeline,
+                new InterviewEvidenceMapper(),
                 memoryProvider,
                 memoryManager,
                 memoryWriter,
@@ -87,10 +138,81 @@ class InterviewAgentOrchestratorTest {
 
         assertEquals("Project question", question.question());
         assertEquals(InterviewAgentName.PROJECT, targets.get(InterviewAgentName.PROJECT).lastContext.routerDecision().nextAgent());
-        assertEquals(List.of("doc-1"), targets.get(InterviewAgentName.PROJECT).lastContext.ragEvidence().stream()
-                .map(KnowledgeChunk::source)
+        assertEquals(List.of("doc-1"), targets.get(InterviewAgentName.PROJECT).lastContext.evidenceAnalysis().selectedEvidence().stream()
+                .map(item -> item.sourceRef())
                 .toList());
+        assertEquals(1, analysisModel.requests.size());
+        assertEquals(
+                EvidenceAnalysisStatus.SUCCESS,
+                targets.get(InterviewAgentName.PROJECT)
+                        .lastContext.evidenceAnalysis().status());
         assertEquals(1, memoryWriter.writes.size());
+    }
+
+    @Test
+    void usesInterviewBusinessMetadataAndRoundZero() {
+        InterviewSnapshot snapshot = snapshot();
+        InterviewQuestion question = snapshot.questions().get(0);
+        router.nextAgent = InterviewAgentName.INTERVIEWER;
+        targets.get(InterviewAgentName.INTERVIEWER).outputs.add(
+                InterviewAgentOutput.answerEvaluation(
+                        InterviewAgentName.INTERVIEWER,
+                        evaluation(),
+                        List.of("doc-1")));
+
+        orchestrator.evaluateAnswer(snapshot, question, "candidate answer");
+
+        EvidenceAnalysisRecord record = analysisRecorder.records.get(0);
+        assertEquals("user-42", record.command().userId());
+        assertEquals("INTERVIEW", record.command().businessType());
+        assertEquals(
+                snapshot.session().id().toString(),
+                record.command().businessId());
+        assertEquals(0, record.command().agentRound());
+        assertTrue(record.command().queryText().contains("Explain HashMap"));
+        assertTrue(record.command().queryText().contains("candidate answer"));
+    }
+
+    @Test
+    void emptyRecallProducesEmptyAnalysisAudit() {
+        evidenceProvider.empty = true;
+        targets.get(InterviewAgentName.JAVA_SKILL).outputs.add(
+                InterviewAgentOutput.question(
+                        InterviewAgentName.JAVA_SKILL,
+                        generated("Question"),
+                        List.of()));
+
+        orchestrator.generateQuestion(snapshot(), 1);
+
+        assertEquals(0, analysisModel.requests.size());
+        assertEquals(
+                EvidenceAnalysisStatus.EMPTY,
+                analysisRecorder.records.get(0).result().status());
+        assertEquals(
+                EvidenceAnalysisStatus.EMPTY,
+                targets.get(InterviewAgentName.JAVA_SKILL)
+                        .lastContext.evidenceAnalysis().status());
+    }
+
+    @Test
+    void analysisFailureDegradesBeforeTargetAgent() {
+        analysisModel.fail = true;
+        targets.get(InterviewAgentName.JAVA_SKILL).outputs.add(
+                InterviewAgentOutput.question(
+                        InterviewAgentName.JAVA_SKILL,
+                        generated("Fallback question"),
+                        List.of()));
+
+        orchestrator.generateQuestion(snapshot(), 1);
+
+        assertEquals(
+                EvidenceAnalysisStatus.DEGRADED,
+                targets.get(InterviewAgentName.JAVA_SKILL)
+                        .lastContext.evidenceAnalysis().status());
+        assertEquals(
+                EvidenceAnalysisFailureCode.OLLAMA_TIMEOUT,
+                targets.get(InterviewAgentName.JAVA_SKILL)
+                        .lastContext.evidenceAnalysis().failureCode());
     }
 
     @Test
@@ -147,6 +269,7 @@ class InterviewAgentOrchestratorTest {
                 IllegalStateException.class,
                 () -> orchestrator.generateQuestion(snapshot(), 1));
         assertEquals(0, memoryWriter.writes.size());
+        assertEquals(1, analysisRecorder.records.size());
     }
 
     @Test
@@ -196,6 +319,16 @@ class InterviewAgentOrchestratorTest {
                 List.of("clear"),
                 List.of("depth"),
                 List.of("practice"));
+    }
+
+    private InterviewAiContracts.AnswerEvaluation evaluation() {
+        return new InterviewAiContracts.AnswerEvaluation(
+                "good answer",
+                List.of("JAVA"),
+                com.example.demoscope.domain.interview.InterviewAnswer.Decision
+                        .NEXT_MAIN_QUESTION,
+                null,
+                "complete");
     }
 
     private InterviewSnapshot snapshot() {
@@ -270,6 +403,7 @@ class InterviewAgentOrchestratorTest {
 
         private int plannedCalls;
         private final List<String> stringQueries = new ArrayList<>();
+        private boolean empty;
 
         private FakeEvidenceProvider() {
             super(input -> new float[] {0.1f}, query -> List.of());
@@ -278,7 +412,9 @@ class InterviewAgentOrchestratorTest {
         @Override
         public List<KnowledgeChunk> retrieve(RagQueryPlan plan, int maxEvidence) {
             plannedCalls++;
-            return List.of(new KnowledgeChunk("doc-1", "evidence"));
+            return empty
+                    ? List.of()
+                    : List.of(new KnowledgeChunk("doc-1", "evidence"));
         }
 
         @Override
@@ -369,6 +505,70 @@ class InterviewAgentOrchestratorTest {
                 throw new IllegalStateException("target failed");
             }
             return outputs.remove();
+        }
+    }
+
+    private static final class RecordingEvidenceRecorder
+            implements EvidenceAnalysisRecorder {
+
+        private final List<EvidenceAnalysisRecord> records =
+                new ArrayList<>();
+
+        @Override
+        public void record(EvidenceAnalysisRecord record) {
+            records.add(record);
+        }
+    }
+
+    private static final class RecordingEvidenceModel
+            implements EvidenceAnalysisModel {
+
+        private final ObjectMapper objectMapper;
+        private final List<EvidenceModelRequest> requests =
+                new ArrayList<>();
+        private boolean fail;
+
+        private RecordingEvidenceModel(ObjectMapper objectMapper) {
+            this.objectMapper = objectMapper;
+        }
+
+        @Override
+        public EvidenceModelResponse analyze(EvidenceModelRequest request) {
+            requests.add(request);
+            if (fail) {
+                throw new EvidenceAnalysisModelException(
+                        EvidenceAnalysisFailureCode.OLLAMA_TIMEOUT,
+                        "timed out");
+            }
+            ObjectNode root = objectMapper.createObjectNode();
+            root.put("summary", "summary");
+            root.putArray("keyFacts");
+            root.putArray("conflicts");
+            root.putArray("gaps");
+            var assessments = root.putArray("evidenceAssessments");
+            var selected = root.putArray("selectedEvidenceIds");
+            var rejected = root.putArray("rejectedEvidence");
+            for (int index = 0; index < request.evidence().size(); index++) {
+                UUID id = request.evidence().get(index).id();
+                ObjectNode assessment = assessments.addObject();
+                assessment.put("evidenceId", id.toString());
+                assessment.put("relevanceScore", index == 0 ? 0.9 : 0.1);
+                if (index == 0) {
+                    selected.add(id.toString());
+                } else {
+                    ObjectNode rejection = rejected.addObject();
+                    rejection.put("evidenceId", id.toString());
+                    rejection.put("reason", "MODEL_NOT_RELEVANT");
+                }
+            }
+            return new EvidenceModelResponse(
+                    "qwen3:8b",
+                    "response-1",
+                    root.toString(),
+                    10,
+                    5,
+                    15,
+                    "{}");
         }
     }
 }

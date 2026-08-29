@@ -1,7 +1,11 @@
 package com.example.demoscope.biz.interview;
 
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
 import com.example.demoscope.biz.rag.InterviewEvidenceProvider;
 import com.example.demoscope.biz.memory.InterviewMemoryContextProvider;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisCommand;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisEventSink;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisResult;
 import com.example.demoscope.domain.interview.InterviewMemoryWriter;
 import com.example.demoscope.domain.interview.InterviewQuestion;
 import com.example.demoscope.domain.interview.InterviewSnapshot;
@@ -26,6 +30,8 @@ public class InterviewAgentOrchestrator {
     private final InterviewRouterAgent routerAgent;
     private final InterviewRagPlannerAgent plannerAgent;
     private final InterviewEvidenceProvider evidenceProvider;
+    private final EvidenceAnalysisPipeline evidenceAnalysisPipeline;
+    private final InterviewEvidenceMapper evidenceMapper;
     private final InterviewMemoryContextProvider memoryContextProvider;
     private final InterviewMemoryManagerAgent memoryManagerAgent;
     private final InterviewMemoryWriter memoryWriter;
@@ -36,6 +42,8 @@ public class InterviewAgentOrchestrator {
             InterviewRouterAgent routerAgent,
             InterviewRagPlannerAgent plannerAgent,
             InterviewEvidenceProvider evidenceProvider,
+            EvidenceAnalysisPipeline evidenceAnalysisPipeline,
+            InterviewEvidenceMapper evidenceMapper,
             InterviewMemoryContextProvider memoryContextProvider,
             InterviewMemoryManagerAgent memoryManagerAgent,
             InterviewMemoryWriter memoryWriter,
@@ -44,6 +52,8 @@ public class InterviewAgentOrchestrator {
         this.routerAgent = routerAgent;
         this.plannerAgent = plannerAgent;
         this.evidenceProvider = evidenceProvider;
+        this.evidenceAnalysisPipeline = evidenceAnalysisPipeline;
+        this.evidenceMapper = evidenceMapper;
         this.memoryContextProvider = memoryContextProvider;
         this.memoryManagerAgent = memoryManagerAgent;
         this.memoryWriter = memoryWriter;
@@ -102,7 +112,7 @@ public class InterviewAgentOrchestrator {
                 task.candidateAnswer(),
                 safeShortTerm(snapshot),
                 safeLongTerm(snapshot),
-                List.of(),
+                null,
                 null);
         RouterDecision decision = route(baseContext, task);
         AgentPromptContext routedContext =
@@ -111,8 +121,18 @@ public class InterviewAgentOrchestrator {
                 snapshot,
                 routedContext,
                 task);
+        EvidenceAnalysisResult analysis = evidenceAnalysisPipeline.analyze(
+                new EvidenceAnalysisCommand(
+                        snapshot.session().userId(),
+                        snapshot.session().id().toString(),
+                        "INTERVIEW",
+                        snapshot.session().id().toString(),
+                        0,
+                        analysisQuery(snapshot, task),
+                        evidenceMapper.map(evidence),
+                        EvidenceAnalysisEventSink.noop()));
         AgentPromptContext targetContext =
-                routedContext.withRagEvidence(evidence);
+                routedContext.withEvidenceAnalysis(analysis);
         InterviewTargetAgent target = targetAgents.get(decision.nextAgent());
         if (target == null) {
             throw new IllegalStateException(
@@ -205,6 +225,27 @@ public class InterviewAgentOrchestrator {
                     + " "
                     + task.candidateAnswer();
             case GENERATE_REPORT -> "Java backend interview scoring transcript";
+        };
+    }
+
+    private String analysisQuery(
+            InterviewSnapshot snapshot,
+            InterviewAgentTask task) {
+        return switch (task.type()) {
+            case GENERATE_MAIN_QUESTION -> "Analyze recalled evidence for "
+                    + "Java backend interview question generation. "
+                    + "direction=" + snapshot.session().direction()
+                    + ", difficulty=" + snapshot.session().difficulty()
+                    + ", mainQuestionNumber="
+                    + task.mainQuestionNumber();
+            case EVALUATE_ANSWER -> "Analyze recalled evidence for answer "
+                    + "evaluation.\nQuestion: "
+                    + task.currentQuestion().text()
+                    + "\nCandidate answer: "
+                    + task.candidateAnswer();
+            case GENERATE_REPORT -> "Analyze recalled evidence for Java "
+                    + "backend interview scoring.\nTranscript:\n"
+                    + InterviewTranscriptRenderer.transcript(snapshot);
         };
     }
 }

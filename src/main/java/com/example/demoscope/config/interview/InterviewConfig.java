@@ -1,15 +1,19 @@
 package com.example.demoscope.config.interview;
 
 import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
+import com.example.demoscope.biz.evidence.EvidencePromptRenderer;
 import com.example.demoscope.biz.interview.DefaultInterviewUserProvider;
 import com.example.demoscope.biz.interview.AgenticInterviewAnswerEvaluator;
 import com.example.demoscope.biz.interview.AgenticInterviewQuestionGenerator;
 import com.example.demoscope.biz.interview.AgenticInterviewReportGenerator;
 import com.example.demoscope.biz.interview.InterviewAgentOrchestrator;
+import com.example.demoscope.biz.interview.InterviewEvidenceMapper;
 import com.example.demoscope.biz.interview.InterviewMemoryManagerAgent;
 import com.example.demoscope.biz.interview.InterviewRagPlannerAgent;
 import com.example.demoscope.biz.interview.InterviewRouterAgent;
 import com.example.demoscope.biz.interview.InterviewTargetAgent;
+import com.example.demoscope.biz.interview.InterviewTargetPromptBuilder;
 import com.example.demoscope.biz.interview.InterviewUserProvider;
 import com.example.demoscope.biz.interview.ModelInterviewerAgent;
 import com.example.demoscope.biz.interview.ModelInterviewMemoryManagerAgent;
@@ -115,24 +119,43 @@ public class InterviewConfig {
         return new ModelInterviewMemoryManagerAgent(aiClient);
     }
 
+    @Bean
+    InterviewEvidenceMapper interviewEvidenceMapper() {
+        return new InterviewEvidenceMapper();
+    }
+
+    @Bean
+    InterviewTargetPromptBuilder interviewTargetPromptBuilder(
+            EvidencePromptRenderer renderer) {
+        return new InterviewTargetPromptBuilder(renderer);
+    }
+
     @Bean("interviewerAgent")
-    InterviewTargetAgent interviewerAgent(InterviewAiJsonClient aiClient) {
-        return new ModelInterviewerAgent(aiClient);
+    InterviewTargetAgent interviewerAgent(
+            InterviewAiJsonClient aiClient,
+            InterviewTargetPromptBuilder promptBuilder) {
+        return new ModelInterviewerAgent(aiClient, promptBuilder);
     }
 
     @Bean("projectAgent")
-    InterviewTargetAgent projectAgent(InterviewAiJsonClient aiClient) {
-        return new ModelProjectAgent(aiClient);
+    InterviewTargetAgent projectAgent(
+            InterviewAiJsonClient aiClient,
+            InterviewTargetPromptBuilder promptBuilder) {
+        return new ModelProjectAgent(aiClient, promptBuilder);
     }
 
     @Bean("javaSkillAgent")
-    InterviewTargetAgent javaSkillAgent(InterviewAiJsonClient aiClient) {
-        return new ModelJavaSkillAgent(aiClient);
+    InterviewTargetAgent javaSkillAgent(
+            InterviewAiJsonClient aiClient,
+            InterviewTargetPromptBuilder promptBuilder) {
+        return new ModelJavaSkillAgent(aiClient, promptBuilder);
     }
 
     @Bean("scoreAgent")
-    InterviewTargetAgent scoreAgent(InterviewAiJsonClient aiClient) {
-        return new ModelScoreAgent(aiClient);
+    InterviewTargetAgent scoreAgent(
+            InterviewAiJsonClient aiClient,
+            InterviewTargetPromptBuilder promptBuilder) {
+        return new ModelScoreAgent(aiClient, promptBuilder);
     }
 
     @Bean
@@ -173,6 +196,8 @@ public class InterviewConfig {
             InterviewRouterAgent routerAgent,
             InterviewRagPlannerAgent plannerAgent,
             InterviewEvidenceProvider evidenceProvider,
+            EvidenceAnalysisPipeline evidenceAnalysisPipeline,
+            InterviewEvidenceMapper evidenceMapper,
             InterviewMemoryContextProvider memoryContextProvider,
             InterviewMemoryManagerAgent memoryManagerAgent,
             InterviewMemoryWriter memoryWriter,
@@ -183,6 +208,8 @@ public class InterviewConfig {
                 routerAgent,
                 plannerAgent,
                 evidenceProvider,
+                evidenceAnalysisPipeline,
+                evidenceMapper,
                 memoryContextProvider,
                 memoryManagerAgent,
                 memoryWriter,

@@ -1,6 +1,7 @@
 package com.example.demoscope.biz.interview;
 
 import com.example.demoscope.common.llm.InterviewAiJsonClient;
+import java.util.Objects;
 
 public class ModelProjectAgent implements InterviewTargetAgent {
 
@@ -15,9 +16,15 @@ public class ModelProjectAgent implements InterviewTargetAgent {
             """;
 
     private final InterviewAiJsonClient aiClient;
+    private final InterviewTargetPromptBuilder promptBuilder;
 
-    public ModelProjectAgent(InterviewAiJsonClient aiClient) {
-        this.aiClient = aiClient;
+    public ModelProjectAgent(
+            InterviewAiJsonClient aiClient,
+            InterviewTargetPromptBuilder promptBuilder) {
+        this.aiClient = Objects.requireNonNull(aiClient, "aiClient");
+        this.promptBuilder = Objects.requireNonNull(
+                promptBuilder,
+                "promptBuilder");
     }
 
     @Override
@@ -29,7 +36,7 @@ public class ModelProjectAgent implements InterviewTargetAgent {
     public InterviewAgentOutput run(AgentPromptContext context) {
         return aiClient.call(
                 SYSTEM_PROMPT,
-                ModelJavaSkillAgent.targetPrompt(context),
+                promptBuilder.targetPrompt(context),
                 InterviewAgentOutput.class);
     }
 }

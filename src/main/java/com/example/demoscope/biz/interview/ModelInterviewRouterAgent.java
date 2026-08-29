@@ -1,8 +1,6 @@
 package com.example.demoscope.biz.interview;
 
-import com.example.demoscope.biz.interview.InterviewTranscriptRenderer;
 import com.example.demoscope.common.llm.InterviewAiJsonClient;
-import com.example.demoscope.domain.memory.LongTermMemory;
 
 public class ModelInterviewRouterAgent implements InterviewRouterAgent {
 
@@ -34,7 +32,6 @@ public class ModelInterviewRouterAgent implements InterviewRouterAgent {
                 Candidate answer present: %s
                 Short-term memory: %s
                 Long-term memory: %s
-                Evidence: %s
                 Transcript:
                 %s
                 """.formatted(
@@ -49,7 +46,6 @@ public class ModelInterviewRouterAgent implements InterviewRouterAgent {
                 context.candidateAnswer() != null,
                 context.shortTermMemory(),
                 context.longTermMemory(),
-                context.ragEvidence(),
                 InterviewTranscriptRenderer.transcript(context.snapshot()));
         return aiClient.call(SYSTEM_PROMPT, prompt, RouterDecision.class);
     }

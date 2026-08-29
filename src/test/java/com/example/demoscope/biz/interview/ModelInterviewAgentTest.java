@@ -22,14 +22,21 @@ import com.example.demoscope.domain.interview.InterviewSession;
 import com.example.demoscope.domain.interview.InterviewSnapshot;
 import com.example.demoscope.domain.interview.InterviewAiContracts;
 import com.example.demoscope.common.llm.InterviewAiJsonClient;
-import com.example.demoscope.domain.rag.KnowledgeChunk;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisResult;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisStatus;
+import com.example.demoscope.domain.evidence.EvidenceDecision;
+import com.example.demoscope.domain.evidence.EvidenceItem;
+import com.example.demoscope.domain.evidence.EvidenceSourceType;
 import com.example.demoscope.common.llm.ChatTextModel;
+import com.example.demoscope.biz.evidence.EvidencePromptRenderer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -53,6 +60,23 @@ class ModelInterviewAgentTest {
         assertTrue(model.lastSystemPrompt.contains("Router"));
         assertTrue(model.lastPrompt.contains("JAVA_SKILL"));
         assertTrue(model.lastPrompt.contains("INTERVIEWER"));
+    }
+
+    @Test
+    void routerPromptDoesNotContainTargetEvidenceAnalysis() {
+        CapturingModel model = new CapturingModel("""
+                {"nextAgent":"JAVA_SKILL","reason":"needs Java depth",
+                "confidence":0.82,"suggestedFocus":"collections",
+                "usedEvidenceIds":[]}
+                """);
+        InterviewRouterAgent router = new ModelInterviewRouterAgent(
+                new InterviewAiJsonClient(model, new ObjectMapper()));
+
+        router.route(context().withEvidenceAnalysis(
+                successfulAnalysis("selected raw evidence")));
+
+        assertFalse(model.lastPrompt.contains("Evidence analysis:"));
+        assertFalse(model.lastPrompt.contains("selected raw evidence"));
     }
 
     @Test
@@ -81,7 +105,8 @@ class ModelInterviewAgentTest {
                 "usedEvidenceIds":["doc-1"]}
                 """);
         InterviewTargetAgent agent = new ModelJavaSkillAgent(
-                new InterviewAiJsonClient(model, new ObjectMapper()));
+                new InterviewAiJsonClient(model, new ObjectMapper()),
+                targetPromptBuilder());
 
         InterviewAgentOutput output = agent.run(contextWithEvidence());
 
@@ -102,7 +127,8 @@ class ModelInterviewAgentTest {
                 "usedEvidenceIds":["doc-1"]}
                 """);
         InterviewTargetAgent agent = new ModelScoreAgent(
-                new InterviewAiJsonClient(model, new ObjectMapper()));
+                new InterviewAiJsonClient(model, new ObjectMapper()),
+                targetPromptBuilder());
 
         InterviewAgentOutput output = agent.run(reportContext());
 
@@ -123,7 +149,8 @@ class ModelInterviewAgentTest {
                 "usedEvidenceIds":["doc-1"]}
                 """);
         InterviewTargetAgent agent = new ModelScoreAgent(
-                new InterviewAiJsonClient(model, new ObjectMapper()));
+                new InterviewAiJsonClient(model, new ObjectMapper()),
+                targetPromptBuilder());
 
         agent.run(reportContext("Lower concurrency and overall score."));
 
@@ -188,13 +215,13 @@ class ModelInterviewAgentTest {
                 null,
                 List.of(),
                 List.of(),
-                List.of(),
+                null,
                 null);
     }
 
     private AgentPromptContext contextWithEvidence() {
-        return context().withRagEvidence(List.of(
-                new KnowledgeChunk("doc-1", "HashMap evidence")));
+        return context().withEvidenceAnalysis(
+                successfulAnalysis("HashMap evidence"));
     }
 
     private AgentPromptContext reportContext() {
@@ -210,13 +237,48 @@ class ModelInterviewAgentTest {
                 null,
                 List.of(),
                 List.of(),
-                List.of(new KnowledgeChunk("doc-1", "score evidence")),
+                successfulAnalysis("score evidence"),
                 new RouterDecision(
                         InterviewAgentName.SCORE,
                         "score now",
                         1.0,
                         "overall score",
                         List.of("doc-1")));
+    }
+
+    private EvidenceAnalysisResult successfulAnalysis(String content) {
+        EvidenceItem selected = new EvidenceItem(
+                UUID.fromString(
+                        "00000000-0000-0000-0000-000000000704"),
+                EvidenceSourceType.RAG,
+                "doc-1",
+                "doc-1",
+                content,
+                Map.of("origin", "interview_pre_retrieval"),
+                "a".repeat(64),
+                1,
+                null);
+        return new EvidenceAnalysisResult(
+                UUID.randomUUID(),
+                EvidenceAnalysisStatus.SUCCESS,
+                "summary",
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(new EvidenceDecision(
+                        selected,
+                        0.9,
+                        true,
+                        "MODEL_SELECTED")),
+                "qwen3:8b",
+                4,
+                null,
+                null);
+    }
+
+    private InterviewTargetPromptBuilder targetPromptBuilder() {
+        return new InterviewTargetPromptBuilder(
+                new EvidencePromptRenderer());
     }
 
     private InterviewAiContracts.ReportDraft reportDraft(int overallScore) {

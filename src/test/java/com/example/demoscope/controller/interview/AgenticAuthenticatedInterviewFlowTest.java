@@ -2,6 +2,12 @@ package com.example.demoscope.controller.interview;
 
 import com.example.demoscope.testsupport.interview.MutableInterviewRepository;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPromptBuilder;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisResponseValidator;
+import com.example.demoscope.biz.evidence.EvidenceNormalizer;
+import com.example.demoscope.biz.evidence.EvidenceResultAssembler;
+import com.example.demoscope.biz.evidence.RuleBasedEvidenceFilter;
 import com.example.demoscope.biz.interview.AgenticInterviewAnswerEvaluator;
 import com.example.demoscope.biz.interview.AgenticInterviewQuestionGenerator;
 import com.example.demoscope.biz.interview.AgenticInterviewReportGenerator;
@@ -9,6 +15,7 @@ import com.example.demoscope.biz.interview.AgentPromptContext;
 import com.example.demoscope.biz.interview.InterviewAgentName;
 import com.example.demoscope.biz.interview.InterviewAgentOrchestrator;
 import com.example.demoscope.biz.interview.InterviewAgentOutput;
+import com.example.demoscope.biz.interview.InterviewEvidenceMapper;
 import com.example.demoscope.biz.interview.InterviewMemoryManagerAgent;
 import com.example.demoscope.biz.interview.InterviewRagPlannerAgent;
 import com.example.demoscope.biz.interview.InterviewRouterAgent;
@@ -25,6 +32,7 @@ import com.example.demoscope.domain.interview.InterviewAnswer;
 import com.example.demoscope.domain.interview.InterviewMemoryWriter;
 import com.example.demoscope.domain.interview.InterviewSnapshot;
 import com.example.demoscope.domain.interview.InterviewAiContracts;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisSettings;
 import com.example.demoscope.domain.rag.KnowledgeChunk;
 import com.example.demoscope.domain.rag.SemanticQuery;
 import com.example.demoscope.domain.memory.LongTermMemory;
@@ -88,6 +96,8 @@ class AgenticAuthenticatedInterviewFlowTest {
                         router,
                         planner,
                         new StaticEvidenceProvider(),
+                        evidenceAnalysisPipeline(),
+                        new InterviewEvidenceMapper(),
                         new EmptyMemoryProvider(),
                         memoryManager,
                         memoryWriter,
@@ -109,6 +119,34 @@ class AgenticAuthenticatedInterviewFlowTest {
                                 new TokenUserContext(),
                                 Clock.systemUTC()))
                 .build();
+    }
+
+    private EvidenceAnalysisPipeline evidenceAnalysisPipeline() {
+        EvidenceAnalysisSettings settings = new EvidenceAnalysisSettings(
+                false,
+                20,
+                3000,
+                8,
+                0.55);
+        return new EvidenceAnalysisPipeline(
+                request -> {
+                    throw new AssertionError("disabled model must not run");
+                },
+                record -> {
+                },
+                new EvidenceNormalizer(UUID::randomUUID),
+                new RuleBasedEvidenceFilter(),
+                new EvidenceAnalysisPromptBuilder(
+                        objectMapper,
+                        settings.maxItemCharacters()),
+                new EvidenceAnalysisResponseValidator(
+                        objectMapper,
+                        settings.minRelevanceScore(),
+                        settings.maxSelectedItems()),
+                new EvidenceResultAssembler(settings.maxSelectedItems()),
+                settings,
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                UUID::randomUUID);
     }
 
     @Test
