@@ -15,7 +15,6 @@ import com.example.demoscope.common.tool.ToolCallResult;
 import com.example.demoscope.common.tool.ToolCallEventSink;
 import com.example.demoscope.common.tool.ToolCallStatus;
 import com.example.demoscope.domain.evidence.EvidenceAnalysisCommand;
-import com.example.demoscope.domain.evidence.EvidenceAnalysisEventSink;
 import com.example.demoscope.domain.evidence.EvidenceAnalysisResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -252,7 +251,7 @@ public final class ToolCallingModelService {
                         round,
                         analysisQuery,
                         toolEvidenceBatchMapper.map(executed),
-                        EvidenceAnalysisEventSink.noop()));
+                        context.eventSink()));
         return toolEvidenceResultAssembler.assemble(executed, analysis);
     }
 

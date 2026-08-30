@@ -19,6 +19,10 @@ import com.example.demoscope.biz.evidence.EvidenceAnalysisResponseValidator;
 import com.example.demoscope.biz.evidence.EvidenceNormalizer;
 import com.example.demoscope.biz.evidence.EvidenceResultAssembler;
 import com.example.demoscope.biz.evidence.RuleBasedEvidenceFilter;
+import com.example.demoscope.common.tool.ToolCallContext;
+import com.example.demoscope.common.tool.ToolCallContextHolder;
+import com.example.demoscope.common.tool.ToolCallEventSink;
+import com.example.demoscope.common.tool.ToolCallStatus;
 import com.example.demoscope.domain.evidence.EvidenceAnalysisFailureCode;
 import com.example.demoscope.domain.evidence.EvidenceAnalysisModel;
 import com.example.demoscope.domain.evidence.EvidenceAnalysisModelException;
@@ -171,6 +175,61 @@ class InterviewAgentOrchestratorTest {
         assertEquals(0, record.command().agentRound());
         assertTrue(record.command().queryText().contains("Explain HashMap"));
         assertTrue(record.command().queryText().contains("candidate answer"));
+    }
+
+    @Test
+    void forwardsCurrentRequestEventSinkToEvidenceAnalysis() {
+        targets.get(InterviewAgentName.JAVA_SKILL).outputs.add(
+                InterviewAgentOutput.question(
+                        InterviewAgentName.JAVA_SKILL,
+                        generated("Question"),
+                        List.of("doc-1")));
+        List<String> events = new ArrayList<>();
+        ToolCallEventSink eventSink = new ToolCallEventSink() {
+            @Override
+            public void started(String toolName, String message) {
+            }
+
+            @Override
+            public void finished(
+                    String toolName,
+                    ToolCallStatus status,
+                    int evidenceCount) {
+            }
+
+            @Override
+            public void started(
+                    UUID batchId,
+                    int round,
+                    int sourceCount,
+                    int itemCount) {
+                events.add(
+                        "started:" + round + ":" + sourceCount + ":" + itemCount);
+            }
+
+            @Override
+            public void completed(
+                    UUID batchId,
+                    int selectedCount,
+                    int conflictCount,
+                    long durationMs) {
+                events.add(
+                        "completed:" + selectedCount + ":" + conflictCount);
+            }
+        };
+
+        ToolCallContextHolder.runWithContext(
+                new ToolCallContext(
+                        "user-42",
+                        "conversation-1",
+                        "INTERVIEW",
+                        "business-1",
+                        eventSink),
+                () -> orchestrator.generateQuestion(snapshot(), 1));
+
+        assertEquals(
+                List.of("started:0:1:1", "completed:1:0"),
+                events);
     }
 
     @Test

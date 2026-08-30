@@ -3,8 +3,8 @@ package com.example.demoscope.biz.interview;
 import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
 import com.example.demoscope.biz.rag.InterviewEvidenceProvider;
 import com.example.demoscope.biz.memory.InterviewMemoryContextProvider;
+import com.example.demoscope.common.tool.ToolCallContextHolder;
 import com.example.demoscope.domain.evidence.EvidenceAnalysisCommand;
-import com.example.demoscope.domain.evidence.EvidenceAnalysisEventSink;
 import com.example.demoscope.domain.evidence.EvidenceAnalysisResult;
 import com.example.demoscope.domain.interview.InterviewMemoryWriter;
 import com.example.demoscope.domain.interview.InterviewQuestion;
@@ -130,7 +130,7 @@ public class InterviewAgentOrchestrator {
                         0,
                         analysisQuery(snapshot, task),
                         evidenceMapper.map(evidence),
-                        EvidenceAnalysisEventSink.noop()));
+                        ToolCallContextHolder.current().eventSink()));
         AgentPromptContext targetContext =
                 routedContext.withEvidenceAnalysis(analysis);
         InterviewTargetAgent target = targetAgents.get(decision.nextAgent());

@@ -125,6 +125,12 @@ class StreamingAgentChatServiceToolCallingTest {
         assertNull(toolCallContext.get().businessId());
         assertNull(toolCallContext.get().toolCallId());
         assertEquals(eventSink, toolCallContext.get().eventSink());
+        verify(analyzer).analyze(
+                eq("user-42"),
+                eq("conversation-a"),
+                eq("question"),
+                eq(memoryContext),
+                eq(eventSink));
         verify(orchestrator).recordTurn("user-42", "conversation-a", "question", "answer");
     }
 }

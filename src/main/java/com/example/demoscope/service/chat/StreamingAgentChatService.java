@@ -10,7 +10,6 @@ import com.example.demoscope.common.llm.TokenUsageContextHolder;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.common.tool.ToolCallContext;
 import com.example.demoscope.common.tool.ToolCallEventSink;
-import com.example.demoscope.domain.evidence.EvidenceAnalysisEventSink;
 import com.example.demoscope.domain.evidence.EvidenceAnalysisResult;
 import com.example.demoscope.domain.memory.MemoryContext;
 import com.example.demoscope.service.memory.MemoryOrchestrator;
@@ -81,7 +80,7 @@ public class StreamingAgentChatService {
                                             conversationId,
                                             message,
                                             memoryContext,
-                                            EvidenceAnalysisEventSink.noop());
+                                            eventSink);
                             String modelPrompt = promptContextBuilder.build(
                                     systemPrompt,
                                     memoryContext,

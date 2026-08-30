@@ -204,12 +204,50 @@ class ToolCallingModelServiceTest {
                 new RecordingRecorder(),
                 analysisRecorder,
                 4);
+        List<String> analysisEvents = new ArrayList<>();
+        ToolCallEventSink eventSink = new ToolCallEventSink() {
+            @Override
+            public void started(String toolName, String message) {
+            }
+
+            @Override
+            public void finished(
+                    String toolName,
+                    ToolCallStatus status,
+                    int evidenceCount) {
+            }
+
+            @Override
+            public void started(
+                    UUID batchId,
+                    int round,
+                    int sourceCount,
+                    int itemCount) {
+                analysisEvents.add(
+                        "started:" + round + ":" + sourceCount + ":" + itemCount);
+            }
+
+            @Override
+            public void completed(
+                    UUID batchId,
+                    int selectedCount,
+                    int conflictCount,
+                    long durationMs) {
+                analysisEvents.add(
+                        "completed:" + selectedCount + ":" + conflictCount);
+            }
+        };
 
         String answer = service.generate(
                 "system",
                 "prompt context",
                 "actual user question",
-                context(new ArrayList<>()));
+                new ToolCallContext(
+                        "user-1",
+                        "conversation-1",
+                        "INTERVIEW",
+                        "biz-1",
+                        eventSink));
 
         assertThat(answer).isEqualTo("final answer");
         assertThat(analysisRecorder.records).singleElement().satisfies(record -> {
@@ -232,6 +270,9 @@ class ToolCallingModelServiceTest {
                 .contains("analysisBatchId", "rag evidence");
         assertThat(model.completeCalls.get(1).get(4).content())
                 .contains("analysisBatchId", "Ada");
+        assertThat(analysisEvents).containsExactly(
+                "started:1:2:2",
+                "completed:2:0");
     }
 
     @Test
