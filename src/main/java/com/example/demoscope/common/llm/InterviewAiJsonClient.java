@@ -83,7 +83,11 @@ public final class InterviewAiJsonClient {
         if (toolCallingModelService == null) {
             return legacyModel.generate(systemPrompt, userPrompt);
         }
-        return toolCallingModelService.generate(systemPrompt, userPrompt, context);
+        return toolCallingModelService.generate(
+                systemPrompt,
+                userPrompt,
+                userPrompt,
+                context);
     }
 
     public static final class InvalidOutputException extends RuntimeException {

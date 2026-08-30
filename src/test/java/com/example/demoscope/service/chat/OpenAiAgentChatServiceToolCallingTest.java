@@ -56,10 +56,11 @@ class OpenAiAgentChatServiceToolCallingTest {
         when(model.generate(
                 eq("You are a helpful AI assistant."),
                 any(String.class),
+                eq("question"),
                 any(ToolCallContext.class)))
                 .thenAnswer(invocation -> {
                     tokenUsageContext.set(TokenUsageContextHolder.current());
-                    toolCallContext.set(invocation.getArgument(2));
+                    toolCallContext.set(invocation.getArgument(3));
                     return "answer";
                 });
         OpenAiAgentChatService service = new OpenAiAgentChatService(
@@ -77,6 +78,7 @@ class OpenAiAgentChatServiceToolCallingTest {
         verify(model).generate(
                 eq("You are a helpful AI assistant."),
                 promptCaptor.capture(),
+                eq("question"),
                 any(ToolCallContext.class));
         assertTrue(promptCaptor.getValue().contains("AgentScope knowledge"));
         assertFalse(promptCaptor.getValue().contains(

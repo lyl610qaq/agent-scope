@@ -78,7 +78,11 @@ class OpenAiAgentChatServiceMemoryTest {
                 any(EvidenceAnalysisEventSink.class)))
                 .thenReturn(ChatEvidenceTestFixtures.analyzedEvidence(
                         "AgentScope knowledge"));
-        when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
+        when(model.generate(
+                anyString(),
+                anyString(),
+                eq("question"),
+                any(ToolCallContext.class)))
                 .thenAnswer(invocation -> {
                     systemPrompt.set(invocation.getArgument(0));
                     userPrompt.set(invocation.getArgument(1));
@@ -110,7 +114,11 @@ class OpenAiAgentChatServiceMemoryTest {
         assertEquals(
                 ModelCallPurpose.UNSPECIFIED,
                 ModelCallPurposeContextHolder.current());
-        verify(model).generate(eq("You are a helpful AI assistant."), anyString(), any(ToolCallContext.class));
+        verify(model).generate(
+                eq("You are a helpful AI assistant."),
+                anyString(),
+                eq("question"),
+                any(ToolCallContext.class));
         verify(orchestrator).recordTurn("user-42", "conversation-a", "question", "answer");
         InOrder order = inOrder(orchestrator, analyzer, model);
         order.verify(orchestrator).prepare(
@@ -124,6 +132,7 @@ class OpenAiAgentChatServiceMemoryTest {
         order.verify(model).generate(
                 eq("You are a helpful AI assistant."),
                 anyString(),
+                eq("question"),
                 any(ToolCallContext.class));
         order.verify(orchestrator).recordTurn(
                 "user-42", "conversation-a", "question", "answer");
@@ -145,7 +154,11 @@ class OpenAiAgentChatServiceMemoryTest {
                 any(EvidenceAnalysisEventSink.class)))
                 .thenReturn(ChatEvidenceTestFixtures.analyzedEvidence(
                         "selected evidence"));
-        when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
+        when(model.generate(
+                anyString(),
+                anyString(),
+                eq("question"),
+                any(ToolCallContext.class)))
                 .thenAnswer(invocation -> {
                     modelPurpose.set(ModelCallPurposeContextHolder.current());
                     throw new IllegalStateException("model unavailable");

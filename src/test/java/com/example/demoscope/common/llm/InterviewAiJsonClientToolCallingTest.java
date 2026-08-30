@@ -25,10 +25,16 @@ class InterviewAiJsonClientToolCallingTest {
         ToolCallingModelService model = mock(ToolCallingModelService.class);
         AtomicReference<ToolCallContext> toolContext = new AtomicReference<>();
         AtomicReference<TokenUsageContext> tokenContext = new AtomicReference<>();
-        when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
+        AtomicReference<String> analysisQuery = new AtomicReference<>();
+        when(model.generate(
+                anyString(),
+                anyString(),
+                anyString(),
+                any(ToolCallContext.class)))
                 .thenAnswer(invocation -> {
                     tokenContext.set(TokenUsageContextHolder.current());
-                    toolContext.set(invocation.getArgument(2));
+                    analysisQuery.set(invocation.getArgument(2));
+                    toolContext.set(invocation.getArgument(3));
                     return """
                             {"question":"Explain HashMap","skillTags":["JAVA"],"evidenceIds":[]}
                             """;
@@ -41,6 +47,7 @@ class InterviewAiJsonClientToolCallingTest {
                         InterviewAiContracts.GeneratedQuestion.class);
 
         assertEquals("Explain HashMap", question.question());
+        assertEquals("prompt", analysisQuery.get());
         assertNull(toolContext.get().userId());
         assertNull(toolContext.get().conversationId());
         assertEquals("INTERVIEW", toolContext.get().businessType());
@@ -53,9 +60,13 @@ class InterviewAiJsonClientToolCallingTest {
     void reusesCurrentToolCallContextWhenHolderExists() {
         ToolCallingModelService model = mock(ToolCallingModelService.class);
         AtomicReference<ToolCallContext> seen = new AtomicReference<>();
-        when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
+        when(model.generate(
+                anyString(),
+                anyString(),
+                anyString(),
+                any(ToolCallContext.class)))
                 .thenAnswer(invocation -> {
-                    seen.set(invocation.getArgument(2));
+                    seen.set(invocation.getArgument(3));
                     return """
                             {"question":"Explain volatile","skillTags":["CONCURRENCY"],"evidenceIds":[]}
                             """;

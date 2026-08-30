@@ -8,6 +8,12 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
 import ch.qos.logback.core.read.ListAppender;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPromptBuilder;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisResponseValidator;
+import com.example.demoscope.biz.evidence.EvidenceNormalizer;
+import com.example.demoscope.biz.evidence.EvidenceResultAssembler;
+import com.example.demoscope.biz.evidence.RuleBasedEvidenceFilter;
 import com.example.demoscope.common.llm.OpenAiChatCompletion;
 import com.example.demoscope.common.llm.OpenAiChatCompletionClient;
 import com.example.demoscope.common.llm.OpenAiChatMessage;
@@ -22,9 +28,17 @@ import com.example.demoscope.common.tool.ToolCallRecord;
 import com.example.demoscope.common.tool.ToolCallRecorder;
 import com.example.demoscope.common.tool.ToolCallResult;
 import com.example.demoscope.common.tool.ToolCallStatus;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisModel;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisRecord;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisRecorder;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisSettings;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisStatus;
+import com.example.demoscope.domain.evidence.EvidenceModelRequest;
+import com.example.demoscope.domain.evidence.EvidenceModelResponse;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Clock;
@@ -155,6 +169,195 @@ class ToolCallingModelServiceTest {
         assertThat(record.rawResultJson()).contains("\"status\":\"SUCCESS\"");
         assertThat(record.status()).isEqualTo(ToolCallStatus.SUCCESS);
         assertThat(record.createdAt()).isEqualTo(CLOCK.instant());
+    }
+
+    @Test
+    void analyzesAllToolResultsOncePerRoundBeforeNextModelCall() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                "draft",
+                List.of(
+                        new OpenAiToolCall(
+                                "call-rag",
+                                "query_rag_knowledge",
+                                "{\"query\":\"HashMap\"}"),
+                        new OpenAiToolCall(
+                                "call-db",
+                                "query_database",
+                                "{\"queryCode\":\"active_users\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "final answer",
+                List.of()));
+        RecordingEvidenceRecorder analysisRecorder =
+                new RecordingEvidenceRecorder();
+        ToolCallingModelService service = serviceWithEvidenceAnalysis(
+                model,
+                new FakeRegistry(List.of(
+                        RecordingTool.success(
+                                "query_rag_knowledge",
+                                ragToolResult()),
+                        RecordingTool.success(
+                                "query_database",
+                                databaseToolResult()))),
+                new RecordingRecorder(),
+                analysisRecorder,
+                4);
+
+        String answer = service.generate(
+                "system",
+                "prompt context",
+                "actual user question",
+                context(new ArrayList<>()));
+
+        assertThat(answer).isEqualTo("final answer");
+        assertThat(analysisRecorder.records).singleElement().satisfies(record -> {
+            assertThat(record.command().agentRound()).isEqualTo(1);
+            assertThat(record.command().queryText())
+                    .isEqualTo("actual user question");
+            assertThat(record.command().rawEvidence()).hasSize(2);
+            assertThat(record.command().businessType())
+                    .isEqualTo("INTERVIEW");
+        });
+        assertThat(model.completeCalls.get(1))
+                .extracting(OpenAiChatMessage::role)
+                .containsExactly(
+                        "system",
+                        "user",
+                        "assistant",
+                        "tool",
+                        "tool");
+        assertThat(model.completeCalls.get(1).get(3).content())
+                .contains("analysisBatchId", "rag evidence");
+        assertThat(model.completeCalls.get(1).get(4).content())
+                .contains("analysisBatchId", "Ada");
+    }
+
+    @Test
+    void streamBuffersToolRoundDraftAndEmitsOnlyFinalAnswer() {
+        FakeModel model = new FakeModel();
+        model.enqueueStream(new OpenAiChatCompletion(
+                        "response-1",
+                        "unverified draft",
+                        List.of(new OpenAiToolCall(
+                                "call-rag",
+                                "query_rag_knowledge",
+                                "{\"query\":\"HashMap\"}"))),
+                "unverified ",
+                "draft");
+        model.enqueueStream(new OpenAiChatCompletion(
+                        "response-2",
+                        "verified final",
+                        List.of()),
+                "verified ",
+                "final");
+        RecordingEvidenceRecorder analysisRecorder =
+                new RecordingEvidenceRecorder();
+        ToolCallingModelService service = serviceWithEvidenceAnalysis(
+                model,
+                new FakeRegistry(List.of(RecordingTool.success(
+                        "query_rag_knowledge",
+                        ragToolResult()))),
+                new RecordingRecorder(),
+                analysisRecorder,
+                4);
+        List<String> deltas = new ArrayList<>();
+
+        String answer = service.generateStream(
+                "system",
+                "prompt context",
+                "actual user question",
+                ToolCallContext.unknown(),
+                deltas::add);
+
+        assertThat(answer).isEqualTo("verified final");
+        assertThat(deltas).containsExactly("verified ", "final");
+        assertThat(deltas).noneMatch(value -> value.contains("draft"));
+        assertThat(analysisRecorder.records).hasSize(1);
+    }
+
+    @Test
+    void recordsEmptyAnalysisBatchWhenEveryToolFails() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-db",
+                        "query_database",
+                        "{}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "fallback answer",
+                List.of()));
+        RecordingEvidenceRecorder analysisRecorder =
+                new RecordingEvidenceRecorder();
+        ToolCallingModelService service = serviceWithEvidenceAnalysis(
+                model,
+                new FakeRegistry(List.of(RecordingTool.success(
+                        "query_database",
+                        ToolCallResult.failed(
+                                "query_database",
+                                "unavailable")))),
+                new RecordingRecorder(),
+                analysisRecorder,
+                4);
+
+        String answer = service.generate(
+                "system",
+                "prompt",
+                "question",
+                ToolCallContext.unknown());
+
+        assertThat(answer).isEqualTo("fallback answer");
+        assertThat(analysisRecorder.records).singleElement().satisfies(record ->
+                assertThat(record.result().status()).isEqualTo(
+                        EvidenceAnalysisStatus.EMPTY));
+        assertThat(readTree(model.completeCalls.get(1).get(3).content())
+                .path("status").asText()).isEqualTo("FAILED");
+    }
+
+    @Test
+    void normalizesUntrustedBusinessMetadataBeforeEvidenceAudit() {
+        FakeModel model = new FakeModel();
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-1",
+                null,
+                List.of(new OpenAiToolCall(
+                        "call-rag",
+                        "query_rag_knowledge",
+                        "{\"query\":\"HashMap\"}"))));
+        model.enqueueComplete(new OpenAiChatCompletion(
+                "response-2",
+                "answer",
+                List.of()));
+        RecordingEvidenceRecorder analysisRecorder =
+                new RecordingEvidenceRecorder();
+        ToolCallingModelService service = serviceWithEvidenceAnalysis(
+                model,
+                new FakeRegistry(List.of(RecordingTool.success(
+                        "query_rag_knowledge",
+                        ragToolResult()))),
+                new RecordingRecorder(),
+                analysisRecorder,
+                4);
+
+        service.generate(
+                "system",
+                "prompt",
+                "question",
+                new ToolCallContext(
+                        "user-1",
+                        "conversation-1",
+                        "CHAT\r\nsecret",
+                        "business id with spaces",
+                        ToolCallEventSink.noop()));
+
+        assertThat(analysisRecorder.records).singleElement().satisfies(record -> {
+            assertThat(record.command().businessType()).isEqualTo("UNKNOWN");
+            assertThat(record.command().businessId()).isEqualTo("[REDACTED]");
+        });
     }
 
     @Test
@@ -758,7 +961,7 @@ class ToolCallingModelServiceTest {
     }
 
     @Test
-    void redactsSensitiveToolResultBeforeSendingItBackToModel() {
+    void removesUnmappedSensitiveToolResultBeforeSendingItBackToModel() {
         FakeModel model = new FakeModel();
         model.enqueueComplete(new OpenAiChatCompletion(
                 "response-1",
@@ -791,11 +994,12 @@ class ToolCallingModelServiceTest {
         assertThat(answer).isEqualTo("模型只看到去敏工具结果。");
         String toolContent = model.completeCalls.get(1).get(3).content();
         assertThat(toolContent)
-                .contains("[REDACTED]")
+                .contains("analysisBatchId", "selectedEvidence")
+                .doesNotContain("\"answer\"")
+                .doesNotContain("\"apiKey\"")
+                .doesNotContain("\"nested\"")
                 .doesNotContain("tool-secret-key")
                 .doesNotContain("tool-secret-token");
-        assertThat(readTree(toolContent).path("payload").path("answer").asText())
-                .isEqualTo("HashMap");
         assertThat(recorder.records).singleElement().satisfies(record ->
                 assertThat(record.rawResultJson())
                         .contains("[REDACTED]")
@@ -1405,7 +1609,10 @@ class ToolCallingModelServiceTest {
                 EvidenceRequirementPolicy.none(),
                 objectMapper,
                 CLOCK,
-                4);
+                4,
+                disabledEvidenceAnalysisPipeline(),
+                new ToolEvidenceBatchMapper(objectMapper),
+                new ToolEvidenceResultAssembler());
 
         try (ToolLogCapture logs = new ToolLogCapture(Level.WARN)) {
             String answer = service.generate(
@@ -1585,7 +1792,91 @@ class ToolCallingModelServiceTest {
                 evidenceRequirementPolicy,
                 OBJECT_MAPPER,
                 CLOCK,
-                maxRounds);
+                maxRounds,
+                disabledEvidenceAnalysisPipeline(),
+                new ToolEvidenceBatchMapper(OBJECT_MAPPER),
+                new ToolEvidenceResultAssembler());
+    }
+
+    private static EvidenceAnalysisPipeline
+            disabledEvidenceAnalysisPipeline() {
+        return evidenceAnalysisPipeline(
+                request -> {
+                    throw new AssertionError("disabled model must not run");
+                },
+                record -> {
+                },
+                false);
+    }
+
+    private static ToolCallingModelService serviceWithEvidenceAnalysis(
+            FakeModel model,
+            FunctionToolRegistry registry,
+            ToolCallRecorder recorder,
+            RecordingEvidenceRecorder analysisRecorder,
+            int maxRounds) {
+        return new ToolCallingModelService(
+                model,
+                registry,
+                recorder,
+                new ToolCallingPromptPolicy(),
+                EvidenceRequirementPolicy.none(),
+                OBJECT_MAPPER,
+                CLOCK,
+                maxRounds,
+                evidenceAnalysisPipeline(
+                        new SelectingEvidenceModel(),
+                        analysisRecorder,
+                        true),
+                new ToolEvidenceBatchMapper(OBJECT_MAPPER),
+                new ToolEvidenceResultAssembler());
+    }
+
+    private static EvidenceAnalysisPipeline evidenceAnalysisPipeline(
+            EvidenceAnalysisModel model,
+            EvidenceAnalysisRecorder recorder,
+            boolean enabled) {
+        EvidenceAnalysisSettings settings = new EvidenceAnalysisSettings(
+                enabled,
+                20,
+                3000,
+                8,
+                0.55);
+        return new EvidenceAnalysisPipeline(
+                model,
+                recorder,
+                new EvidenceNormalizer(UUID::randomUUID),
+                new RuleBasedEvidenceFilter(),
+                new EvidenceAnalysisPromptBuilder(
+                        OBJECT_MAPPER,
+                        settings.maxItemCharacters()),
+                new EvidenceAnalysisResponseValidator(
+                        OBJECT_MAPPER,
+                        settings.minRelevanceScore(),
+                        settings.maxSelectedItems()),
+                new EvidenceResultAssembler(settings.maxSelectedItems()),
+                settings,
+                CLOCK,
+                UUID::randomUUID);
+    }
+
+    private static ToolCallResult ragToolResult() {
+        return ToolCallResult.success(
+                "query_rag_knowledge",
+                Map.of("chunks", List.of(Map.of(
+                        "source", "guide.md",
+                        "content", "rag evidence"))),
+                1);
+    }
+
+    private static ToolCallResult databaseToolResult() {
+        return ToolCallResult.success(
+                "query_database",
+                Map.of(
+                        "queryCode", "active_users",
+                        "fields", List.of("name"),
+                        "rows", List.of(Map.of("name", "Ada"))),
+                1);
     }
 
     private static ToolCallContext context(List<String> events) {
@@ -1799,6 +2090,48 @@ class ToolCallingModelServiceTest {
                 throws JsonProcessingException {
             jsonParseCount++;
             return super.readTree(content);
+        }
+    }
+
+    private static final class RecordingEvidenceRecorder
+            implements EvidenceAnalysisRecorder {
+
+        private final List<EvidenceAnalysisRecord> records =
+                new ArrayList<>();
+
+        @Override
+        public void record(EvidenceAnalysisRecord record) {
+            records.add(record);
+        }
+    }
+
+    private static final class SelectingEvidenceModel
+            implements EvidenceAnalysisModel {
+
+        @Override
+        public EvidenceModelResponse analyze(EvidenceModelRequest request) {
+            ObjectNode root = OBJECT_MAPPER.createObjectNode();
+            root.put("summary", "tool evidence summary");
+            root.putArray("keyFacts");
+            root.putArray("conflicts");
+            root.putArray("gaps");
+            var assessments = root.putArray("evidenceAssessments");
+            var selected = root.putArray("selectedEvidenceIds");
+            root.putArray("rejectedEvidence");
+            for (var evidence : request.evidence()) {
+                ObjectNode assessment = assessments.addObject();
+                assessment.put("evidenceId", evidence.id().toString());
+                assessment.put("relevanceScore", 0.9);
+                selected.add(evidence.id().toString());
+            }
+            return new EvidenceModelResponse(
+                    "qwen3:8b",
+                    "response-1",
+                    root.toString(),
+                    10,
+                    5,
+                    15,
+                    "{}");
         }
     }
 

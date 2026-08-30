@@ -94,7 +94,11 @@ class InterviewAiJsonClientTest {
         AtomicReference<TokenUsageContext> context = new AtomicReference<>();
         AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
         ToolCallingModelService model = mock(ToolCallingModelService.class);
-        when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
+        when(model.generate(
+                anyString(),
+                anyString(),
+                anyString(),
+                any(ToolCallContext.class)))
                 .thenAnswer(invocation -> {
             context.set(TokenUsageContextHolder.current());
             modelPurpose.set(ModelCallPurposeContextHolder.current());
@@ -120,7 +124,11 @@ class InterviewAiJsonClientTest {
         IllegalStateException failure = new IllegalStateException("model unavailable");
         AtomicReference<ModelCallPurpose> modelPurpose = new AtomicReference<>();
         ToolCallingModelService model = mock(ToolCallingModelService.class);
-        when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
+        when(model.generate(
+                anyString(),
+                anyString(),
+                anyString(),
+                any(ToolCallContext.class)))
                 .thenAnswer(invocation -> {
                     modelPurpose.set(ModelCallPurposeContextHolder.current());
                     throw failure;
@@ -144,7 +152,11 @@ class InterviewAiJsonClientTest {
 
     private InterviewAiJsonClient clientReturning(String raw) {
         ToolCallingModelService model = mock(ToolCallingModelService.class);
-        when(model.generate(anyString(), anyString(), any(ToolCallContext.class)))
+        when(model.generate(
+                anyString(),
+                anyString(),
+                anyString(),
+                any(ToolCallContext.class)))
                 .thenReturn(raw);
         return new InterviewAiJsonClient(model, new ObjectMapper());
     }

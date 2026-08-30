@@ -80,13 +80,18 @@ class StreamingAgentChatServiceTest {
                 any(EvidenceAnalysisEventSink.class)))
                 .thenReturn(ChatEvidenceTestFixtures.analyzedEvidence(
                         "AgentScope knowledge"));
-        when(model.generateStream(anyString(), anyString(), any(ToolCallContext.class), any()))
+        when(model.generateStream(
+                anyString(),
+                anyString(),
+                eq("question"),
+                any(ToolCallContext.class),
+                any()))
                 .thenAnswer(invocation -> {
                     systemPrompt.set(invocation.getArgument(0));
                     userPrompt.set(invocation.getArgument(1));
                     modelPurpose.set(ModelCallPurposeContextHolder.current());
                     tokenUsageContext.set(TokenUsageContextHolder.current());
-                    Consumer<String> onDelta = invocation.getArgument(3);
+                    Consumer<String> onDelta = invocation.getArgument(4);
                     onDelta.accept("hello");
                     onDelta.accept(" world");
                     return "hello world";
@@ -120,6 +125,7 @@ class StreamingAgentChatServiceTest {
         verify(model).generateStream(
                 eq("You are a helpful AI assistant."),
                 anyString(),
+                eq("question"),
                 any(ToolCallContext.class),
                 any());
         verify(orchestrator).recordTurn("user-42", "conversation-a", "question", "hello world");
@@ -135,6 +141,7 @@ class StreamingAgentChatServiceTest {
         order.verify(model).generateStream(
                 eq("You are a helpful AI assistant."),
                 anyString(),
+                eq("question"),
                 any(ToolCallContext.class),
                 any());
         order.verify(orchestrator).recordTurn(
@@ -157,10 +164,15 @@ class StreamingAgentChatServiceTest {
                 any(EvidenceAnalysisEventSink.class)))
                 .thenReturn(ChatEvidenceTestFixtures.analyzedEvidence(
                         "selected evidence"));
-        when(model.generateStream(anyString(), anyString(), any(ToolCallContext.class), any()))
+        when(model.generateStream(
+                anyString(),
+                anyString(),
+                eq("question"),
+                any(ToolCallContext.class),
+                any()))
                 .thenAnswer(invocation -> {
                     modelPurpose.set(ModelCallPurposeContextHolder.current());
-                    Consumer<String> onDelta = invocation.getArgument(3);
+                    Consumer<String> onDelta = invocation.getArgument(4);
                     onDelta.accept("partial");
                     throw new IllegalStateException("model unavailable");
                 });

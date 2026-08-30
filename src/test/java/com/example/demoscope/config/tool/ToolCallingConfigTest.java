@@ -13,10 +13,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import com.example.demoscope.biz.database.DatabaseQueryTool;
 import com.example.demoscope.biz.evidence.ComponentEvidenceTool;
 import com.example.demoscope.biz.evidence.ComponentKnowledgeConfigRepository;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
 import com.example.demoscope.biz.rag.RagKnowledgeTool;
 import com.example.demoscope.biz.tool.EvidenceRequirementPolicy;
 import com.example.demoscope.biz.tool.FunctionToolRegistry;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
+import com.example.demoscope.biz.tool.ToolEvidenceBatchMapper;
+import com.example.demoscope.biz.tool.ToolEvidenceResultAssembler;
 import com.example.demoscope.common.embedding.EmbeddingClient;
 import com.example.demoscope.common.jdbc.JdbcToolSchemaInitializer;
 import com.example.demoscope.common.llm.OpenAiChatCompletion;
@@ -56,6 +59,10 @@ class ToolCallingConfigTest {
                 .run(context -> {
                     assertThat(context).hasSingleBean(FunctionToolRegistry.class);
                     assertThat(context).hasSingleBean(ToolCallingModelService.class);
+                    assertThat(context).hasSingleBean(
+                            ToolEvidenceBatchMapper.class);
+                    assertThat(context).hasSingleBean(
+                            ToolEvidenceResultAssembler.class);
                     assertThat(context.getBean(OpenAiChatCompletionClient.class))
                             .isSameAs(context.getBean(StreamingChatTextModel.class));
 
@@ -310,6 +317,11 @@ class ToolCallingConfigTest {
         Clock clock() {
             return Clock.fixed(Instant.parse("2026-07-07T00:00:00Z"), ZoneOffset.UTC);
         }
+
+        @Bean
+        EvidenceAnalysisPipeline evidenceAnalysisPipeline() {
+            return mock(EvidenceAnalysisPipeline.class);
+        }
     }
 
     @Configuration(proxyBeanMethods = false)
@@ -323,6 +335,11 @@ class ToolCallingConfigTest {
         @Bean
         Clock clock() {
             return Clock.fixed(Instant.parse("2026-07-07T00:00:00Z"), ZoneOffset.UTC);
+        }
+
+        @Bean
+        EvidenceAnalysisPipeline evidenceAnalysisPipeline() {
+            return mock(EvidenceAnalysisPipeline.class);
         }
 
         @Bean

@@ -83,6 +83,7 @@ public class OpenAiAgentChatService implements AgentChatService {
                                     () -> modelService.generate(
                                             systemPrompt,
                                             modelPrompt,
+                                            message,
                                             toolCallContext));
                             memoryOrchestrator.recordTurn(
                                     userId,

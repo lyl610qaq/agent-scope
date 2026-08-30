@@ -100,6 +100,7 @@ public class StreamingAgentChatService {
                                             () -> modelService.generateStream(
                                                     systemPrompt,
                                                     modelPrompt,
+                                                    message,
                                                     toolCallContext,
                                                     onDelta));
                             memoryOrchestrator.recordTurn(

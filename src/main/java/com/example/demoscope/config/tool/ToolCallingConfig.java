@@ -5,6 +5,7 @@ import com.example.demoscope.biz.database.DatabaseQueryExecutor;
 import com.example.demoscope.biz.database.DatabaseQueryTool;
 import com.example.demoscope.biz.evidence.ComponentEvidenceTool;
 import com.example.demoscope.biz.evidence.ComponentKnowledgeConfigRepository;
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
 import com.example.demoscope.biz.evidence.EvidenceSearchRecorder;
 import com.example.demoscope.biz.evidence.NoopEvidenceSearchRecorder;
 import com.example.demoscope.biz.rag.RagKnowledgeTool;
@@ -14,6 +15,8 @@ import com.example.demoscope.biz.tool.EvidenceRequirementPolicy;
 import com.example.demoscope.biz.tool.FunctionToolRegistry;
 import com.example.demoscope.biz.tool.ToolCallingModelService;
 import com.example.demoscope.biz.tool.ToolCallingPromptPolicy;
+import com.example.demoscope.biz.tool.ToolEvidenceBatchMapper;
+import com.example.demoscope.biz.tool.ToolEvidenceResultAssembler;
 import com.example.demoscope.common.embedding.EmbeddingClient;
 import com.example.demoscope.common.jdbc.JdbcComponentKnowledgeConfigRepository;
 import com.example.demoscope.common.jdbc.JdbcDatabaseQueryConfigRepository;
@@ -241,6 +244,19 @@ public class ToolCallingConfig {
     }
 
     @Bean
+    @ConditionalOnMissingBean(ToolEvidenceBatchMapper.class)
+    ToolEvidenceBatchMapper toolEvidenceBatchMapper(
+            ObjectMapper objectMapper) {
+        return new ToolEvidenceBatchMapper(objectMapper);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ToolEvidenceResultAssembler.class)
+    ToolEvidenceResultAssembler toolEvidenceResultAssembler() {
+        return new ToolEvidenceResultAssembler();
+    }
+
+    @Bean
     @ConditionalOnMissingBean(ToolCallingModelService.class)
     ToolCallingModelService toolCallingModelService(
             OpenAiChatCompletionClient model,
@@ -250,6 +266,9 @@ public class ToolCallingConfig {
             EvidenceRequirementPolicy evidenceRequirementPolicy,
             ObjectMapper objectMapper,
             Clock clock,
+            EvidenceAnalysisPipeline evidenceAnalysisPipeline,
+            ToolEvidenceBatchMapper toolEvidenceBatchMapper,
+            ToolEvidenceResultAssembler toolEvidenceResultAssembler,
             @Value("${agentscope.tools.max-rounds:4}") int maxRounds) {
         return new ToolCallingModelService(
                 model,
@@ -259,7 +278,10 @@ public class ToolCallingConfig {
                 evidenceRequirementPolicy,
                 objectMapper,
                 clock,
-                maxRounds);
+                maxRounds,
+                evidenceAnalysisPipeline,
+                toolEvidenceBatchMapper,
+                toolEvidenceResultAssembler);
     }
 
     private static final class StreamingChatTextModelOpenAiAdapter

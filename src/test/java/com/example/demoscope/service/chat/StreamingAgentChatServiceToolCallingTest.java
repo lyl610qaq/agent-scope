@@ -58,15 +58,16 @@ class StreamingAgentChatServiceToolCallingTest {
         when(model.generateStream(
                 eq("You are a helpful AI assistant."),
                 any(String.class),
+                eq("question"),
                 any(ToolCallContext.class),
                 any()))
                 .thenAnswer(invocation -> {
                     tokenUsageContext.set(TokenUsageContextHolder.current());
-                    ToolCallContext context = invocation.getArgument(2);
+                    ToolCallContext context = invocation.getArgument(3);
                     toolCallContext.set(context);
                     context.eventSink().started("query_rag_knowledge", "calling rag");
                     context.eventSink().finished("query_rag_knowledge", ToolCallStatus.SUCCESS, 1);
-                    Consumer<String> onDelta = invocation.getArgument(3);
+                    Consumer<String> onDelta = invocation.getArgument(4);
                     onDelta.accept("answer");
                     return "answer";
                 });
@@ -107,6 +108,7 @@ class StreamingAgentChatServiceToolCallingTest {
         verify(model).generateStream(
                 eq("You are a helpful AI assistant."),
                 promptCaptor.capture(),
+                eq("question"),
                 any(ToolCallContext.class),
                 any());
         assertTrue(promptCaptor.getValue().contains("AgentScope knowledge"));

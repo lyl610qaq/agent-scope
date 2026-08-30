@@ -1,5 +1,6 @@
 package com.example.demoscope.biz.tool;
 
+import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
 import com.example.demoscope.common.llm.OpenAiChatCompletion;
 import com.example.demoscope.common.llm.OpenAiChatCompletionClient;
 import com.example.demoscope.common.llm.OpenAiChatMessage;
@@ -13,6 +14,9 @@ import com.example.demoscope.common.tool.ToolCallRecorder;
 import com.example.demoscope.common.tool.ToolCallResult;
 import com.example.demoscope.common.tool.ToolCallEventSink;
 import com.example.demoscope.common.tool.ToolCallStatus;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisCommand;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisEventSink;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -52,25 +56,9 @@ public final class ToolCallingModelService {
     private final Clock clock;
     private final int maxRounds;
     private final SensitiveJsonSanitizer sanitizer;
-
-    public ToolCallingModelService(
-            OpenAiChatCompletionClient model,
-            FunctionToolRegistry registry,
-            ToolCallRecorder recorder,
-            ToolCallingPromptPolicy promptPolicy,
-            ObjectMapper objectMapper,
-            Clock clock,
-            int maxRounds) {
-        this(
-                model,
-                registry,
-                recorder,
-                promptPolicy,
-                EvidenceRequirementPolicy.none(),
-                objectMapper,
-                clock,
-                maxRounds);
-    }
+    private final EvidenceAnalysisPipeline evidenceAnalysisPipeline;
+    private final ToolEvidenceBatchMapper toolEvidenceBatchMapper;
+    private final ToolEvidenceResultAssembler toolEvidenceResultAssembler;
 
     public ToolCallingModelService(
             OpenAiChatCompletionClient model,
@@ -80,7 +68,10 @@ public final class ToolCallingModelService {
             EvidenceRequirementPolicy evidenceRequirementPolicy,
             ObjectMapper objectMapper,
             Clock clock,
-            int maxRounds) {
+            int maxRounds,
+            EvidenceAnalysisPipeline evidenceAnalysisPipeline,
+            ToolEvidenceBatchMapper toolEvidenceBatchMapper,
+            ToolEvidenceResultAssembler toolEvidenceResultAssembler) {
         this.model = Objects.requireNonNull(model, "model");
         this.registry = Objects.requireNonNull(registry, "registry");
         this.recorder = Objects.requireNonNull(recorder, "recorder");
@@ -89,6 +80,15 @@ public final class ToolCallingModelService {
                 Objects.requireNonNull(evidenceRequirementPolicy, "evidenceRequirementPolicy");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.evidenceAnalysisPipeline = Objects.requireNonNull(
+                evidenceAnalysisPipeline,
+                "evidenceAnalysisPipeline");
+        this.toolEvidenceBatchMapper = Objects.requireNonNull(
+                toolEvidenceBatchMapper,
+                "toolEvidenceBatchMapper");
+        this.toolEvidenceResultAssembler = Objects.requireNonNull(
+                toolEvidenceResultAssembler,
+                "toolEvidenceResultAssembler");
         if (maxRounds <= 0) {
             throw new IllegalArgumentException("maxRounds must be positive");
         }
@@ -100,10 +100,21 @@ public final class ToolCallingModelService {
             String systemPrompt,
             String userPrompt,
             ToolCallContext context) {
+        return generate(systemPrompt, userPrompt, userPrompt, context);
+    }
+
+    public String generate(
+            String systemPrompt,
+            String userPrompt,
+            String analysisQuery,
+            ToolCallContext context) {
         List<OpenAiChatMessage> messages = initialMessages(systemPrompt, userPrompt);
         ToolCallContext safeContext = safeContext(context);
+        String safeAnalysisQuery = safeAnalysisQuery(
+                analysisQuery,
+                userPrompt);
         Optional<EvidenceRequirement> requirement =
-                evidenceRequirementPolicy.requirementFor(userPrompt);
+                evidenceRequirementPolicy.requirementFor(safeAnalysisQuery);
         boolean evidenceSatisfied = requirement.isEmpty();
 
         for (int round = 0; round < maxRounds; round++) {
@@ -115,10 +126,20 @@ public final class ToolCallingModelService {
                 appendEvidenceReminder(messages, completion);
                 continue;
             }
-            List<ToolCallResult> results =
-                    appendToolResults(messages, completion, safeContext);
+            List<ExecutedToolCall> executed = executeAll(
+                    messages,
+                    completion,
+                    safeContext);
+            List<ToolCallResult> modelResults = analyzeAndAssemble(
+                    executed,
+                    safeContext,
+                    round + 1,
+                    safeAnalysisQuery);
+            appendToolMessages(messages, executed, modelResults);
             evidenceSatisfied = evidenceSatisfied
-                    || satisfies(requirement, results);
+                    || satisfies(
+                            requirement,
+                            originalResults(executed));
         }
 
         return MAX_ROUNDS_CLARIFICATION;
@@ -129,31 +150,63 @@ public final class ToolCallingModelService {
             String userPrompt,
             ToolCallContext context,
             Consumer<String> onDelta) {
+        return generateStream(
+                systemPrompt,
+                userPrompt,
+                userPrompt,
+                context,
+                onDelta);
+    }
+
+    public String generateStream(
+            String systemPrompt,
+            String userPrompt,
+            String analysisQuery,
+            ToolCallContext context,
+            Consumer<String> onDelta) {
         Objects.requireNonNull(onDelta, "onDelta");
         List<OpenAiChatMessage> messages = initialMessages(systemPrompt, userPrompt);
         ToolCallContext safeContext = safeContext(context);
+        String safeAnalysisQuery = safeAnalysisQuery(
+                analysisQuery,
+                userPrompt);
         Optional<EvidenceRequirement> requirement =
-                evidenceRequirementPolicy.requirementFor(userPrompt);
+                evidenceRequirementPolicy.requirementFor(safeAnalysisQuery);
         boolean evidenceSatisfied = requirement.isEmpty();
 
         for (int round = 0; round < maxRounds; round++) {
             List<String> bufferedDeltas = new ArrayList<>();
-            Consumer<String> roundConsumer = evidenceSatisfied
+            boolean streamDirectly = evidenceSatisfied
+                    && registry.definitions().isEmpty();
+            Consumer<String> roundConsumer = streamDirectly
                     ? onDelta
                     : bufferedDeltas::add;
             OpenAiChatCompletion completion =
                     model.completeStream(messages, registry.definitions(), roundConsumer);
             if (completion.toolCalls().isEmpty()) {
                 if (evidenceSatisfied) {
+                    if (!streamDirectly) {
+                        bufferedDeltas.forEach(onDelta);
+                    }
                     return contentOf(completion);
                 }
                 appendEvidenceReminder(messages, completion);
                 continue;
             }
-            List<ToolCallResult> results =
-                    appendToolResults(messages, completion, safeContext);
+            List<ExecutedToolCall> executed = executeAll(
+                    messages,
+                    completion,
+                    safeContext);
+            List<ToolCallResult> modelResults = analyzeAndAssemble(
+                    executed,
+                    safeContext,
+                    round + 1,
+                    safeAnalysisQuery);
+            appendToolMessages(messages, executed, modelResults);
             evidenceSatisfied = evidenceSatisfied
-                    || satisfies(requirement, results);
+                    || satisfies(
+                            requirement,
+                            originalResults(executed));
         }
 
         onDelta.accept(MAX_ROUNDS_CLARIFICATION);
@@ -172,21 +225,57 @@ public final class ToolCallingModelService {
         return messages;
     }
 
-    private List<ToolCallResult> appendToolResults(
+    private List<ExecutedToolCall> executeAll(
             List<OpenAiChatMessage> messages,
             OpenAiChatCompletion completion,
             ToolCallContext context) {
         messages.add(OpenAiChatMessage.assistant(completion.content(), completion.toolCalls()));
-        List<ToolCallResult> results = new ArrayList<>();
+        List<ExecutedToolCall> executed = new ArrayList<>();
         for (OpenAiToolCall call : completion.toolCalls()) {
             ToolCallResult result = executeToolCall(call, context);
-            results.add(result);
+            executed.add(new ExecutedToolCall(call, result));
+        }
+        return List.copyOf(executed);
+    }
+
+    private List<ToolCallResult> analyzeAndAssemble(
+            List<ExecutedToolCall> executed,
+            ToolCallContext context,
+            int round,
+            String analysisQuery) {
+        EvidenceAnalysisResult analysis = evidenceAnalysisPipeline.analyze(
+                new EvidenceAnalysisCommand(
+                        context.userId(),
+                        context.conversationId(),
+                        evidenceBusinessType(context.businessType()),
+                        evidenceBusinessId(context.businessId()),
+                        round,
+                        analysisQuery,
+                        toolEvidenceBatchMapper.map(executed),
+                        EvidenceAnalysisEventSink.noop()));
+        return toolEvidenceResultAssembler.assemble(executed, analysis);
+    }
+
+    private void appendToolMessages(
+            List<OpenAiChatMessage> messages,
+            List<ExecutedToolCall> executed,
+            List<ToolCallResult> modelResults) {
+        if (executed.size() != modelResults.size()) {
+            throw new IllegalStateException(
+                    "tool result count must match tool call count");
+        }
+        for (int index = 0; index < executed.size(); index++) {
+            OpenAiToolCall call = executed.get(index).call();
             messages.add(OpenAiChatMessage.tool(
                     call.id(),
                     call.functionName(),
-                    sanitizedResultJson(result)));
+                    sanitizedResultJson(modelResults.get(index))));
         }
-        return List.copyOf(results);
+    }
+
+    private List<ToolCallResult> originalResults(
+            List<ExecutedToolCall> executed) {
+        return executed.stream().map(ExecutedToolCall::result).toList();
     }
 
     private void appendEvidenceReminder(
@@ -686,6 +775,35 @@ public final class ToolCallingModelService {
 
     private ToolCallContext safeContext(ToolCallContext context) {
         return context == null ? ToolCallContext.unknown() : context;
+    }
+
+    private String safeAnalysisQuery(
+            String analysisQuery,
+            String userPrompt) {
+        if (analysisQuery != null && !analysisQuery.isBlank()) {
+            return analysisQuery.strip();
+        }
+        if (userPrompt != null && !userPrompt.isBlank()) {
+            return userPrompt.strip();
+        }
+        return "UNKNOWN";
+    }
+
+    private String evidenceBusinessType(String value) {
+        String candidate = nonBlankOrUnknown(value).strip();
+        return candidate.matches("[A-Za-z0-9_-]{1,64}")
+                ? candidate
+                : "UNKNOWN";
+    }
+
+    private String evidenceBusinessId(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String candidate = value.strip();
+        return candidate.matches("[A-Za-z0-9._:-]{1,128}")
+                ? candidate
+                : "[REDACTED]";
     }
 
     private String nonBlankOrUnknown(String value) {
