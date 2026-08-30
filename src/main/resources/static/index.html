@@ -318,6 +318,33 @@
         return protocol + "//" + window.location.host + path;
     }
 
+    function showEvidenceRuntime(payload, phase) {
+        const details = [
+            "证据分析：" + phase,
+            "批次：" + (payload.batchId || "未知"),
+            "轮次：" + (payload.round ?? 0)
+        ];
+        if (payload.sourceCount !== undefined) {
+            details.push("来源数：" + payload.sourceCount);
+        }
+        if (payload.itemCount !== undefined) {
+            details.push("证据项：" + payload.itemCount);
+        }
+        if (payload.selectedCount !== undefined) {
+            details.push("采用数：" + payload.selectedCount);
+        }
+        if (payload.conflictCount !== undefined) {
+            details.push("冲突数：" + payload.conflictCount);
+        }
+        if (payload.durationMs !== undefined) {
+            details.push("耗时：" + payload.durationMs + " ms");
+        }
+        if (payload.reason) {
+            details.push("降级原因：" + payload.reason);
+        }
+        runtimeBox.textContent = details.join("\n");
+    }
+
     function sendPrompt() {
         const message = promptInput.value.trim();
         if (!message) {
@@ -355,7 +382,23 @@
                 answerBox.textContent = "";
                 return;
             }
+            if (payload.type === "evidence_analysis_started") {
+                statusText.textContent = "正在分析召回证据...";
+                showEvidenceRuntime(payload, "进行中");
+                return;
+            }
+            if (payload.type === "evidence_analysis_completed") {
+                statusText.textContent = "证据分析完成，正在生成回答...";
+                showEvidenceRuntime(payload, "已完成");
+                return;
+            }
+            if (payload.type === "evidence_analysis_degraded") {
+                statusText.textContent = "证据分析已降级，正在生成回答...";
+                showEvidenceRuntime(payload, "已降级");
+                return;
+            }
             if (payload.type === "delta") {
+                statusText.textContent = "流式输出中...";
                 answerBox.textContent += payload.content || "";
                 return;
             }
