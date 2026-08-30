@@ -1,8 +1,9 @@
 package com.example.demoscope.common.tool;
 
+import com.example.demoscope.domain.evidence.EvidenceAnalysisEventSink;
 import java.util.UUID;
 
-public interface ToolCallEventSink {
+public interface ToolCallEventSink extends EvidenceAnalysisEventSink {
 
     ToolCallEventSink NOOP = new ToolCallEventSink() {
         @Override
