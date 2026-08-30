@@ -21,6 +21,7 @@ import com.example.demoscope.domain.request.RequestMetadata;
 import com.example.demoscope.domain.user.SessionTokenService;
 import com.example.demoscope.domain.user.UserSessionStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.Duration;
@@ -28,6 +29,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.concurrent.atomic.AtomicReference;
@@ -143,6 +145,55 @@ class ChatWebSocketHandlerTest {
         assertEquals(
                 "Boot",
                 objectMapper.readTree(sentPayloads.get(4)).path("content").asText());
+    }
+
+    @Test
+    void sendsEvidenceAnalysisEventsBeforeNativeChatDeltas() throws Exception {
+        StreamingAgentChatService chatService = mock(StreamingAgentChatService.class);
+        UUID batchId = UUID.fromString("00000000-0000-0000-0000-000000000101");
+        doAnswer(invocation -> {
+            ToolCallEventSink eventSink =
+                    invocation.getArgument(4, ToolCallEventSink.class);
+            eventSink.started(batchId, 2, 1, 2);
+            eventSink.completed(batchId, 1, 0, 5);
+            @SuppressWarnings("unchecked")
+            Consumer<String> onDelta = invocation.getArgument(3, Consumer.class);
+            onDelta.accept("分析");
+            onDelta.accept("完成");
+            return "分析完成";
+        }).when(chatService).chat(
+                eq("user-42"),
+                eq("conversation-a"),
+                eq("question"),
+                any(),
+                any(ToolCallEventSink.class));
+        ChatWebSocketHandler handler = new ChatWebSocketHandler(
+                chatService,
+                localProvider(token -> "user-42"),
+                objectMapper,
+                clock);
+        List<String> sentPayloads = new ArrayList<>();
+
+        handler.handleTextMessage(sessionSendingTo(sentPayloads), new TextMessage("""
+                {
+                  "token": "Bearer valid-token",
+                  "conversationId": "conversation-a",
+                  "message": "question"
+                }
+                """));
+
+        assertEquals(
+                List.of(
+                        "start",
+                        "evidence_analysis_started",
+                        "evidence_analysis_completed",
+                        "delta",
+                        "delta",
+                        "done"),
+                types(sentPayloads));
+        JsonNode completed = objectMapper.readTree(sentPayloads.get(2));
+        assertEquals(2, completed.path("round").asInt());
+        assertEquals(1, completed.path("selectedCount").asInt());
     }
 
     @Test

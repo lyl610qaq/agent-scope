@@ -2,9 +2,9 @@ package com.example.demoscope.controller.chat;
 
 import com.example.demoscope.biz.auth.CurrentUserProvider;
 import com.example.demoscope.common.tool.ToolCallEventSink;
-import com.example.demoscope.common.tool.ToolCallStatus;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.controller.stream.StreamMessage;
+import com.example.demoscope.controller.stream.WebSocketStreamEventSink;
 import com.example.demoscope.domain.auth.AuthenticationServiceUnavailableException;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
 import com.example.demoscope.domain.request.RequestMetadata;
@@ -14,7 +14,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Clock;
-import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.socket.TextMessage;
@@ -91,35 +90,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     private ToolCallEventSink toolCallEventSink(WebSocketSession session) {
-        return new ToolCallEventSink() {
-            @Override
-            public void started(String toolName, String message) {
-                sendUnchecked(session, StreamMessage.toolCallStarted(toolName, message));
-            }
-
-            @Override
-            public void finished(String toolName, ToolCallStatus status, int evidenceCount) {
-                sendUnchecked(session, StreamMessage.toolCallFinished(toolName, status.name(), evidenceCount));
-            }
-
-            @Override
-            public void started(UUID toolCallId, String toolName, String message) {
-                sendUnchecked(session, StreamMessage.toolCallStarted(toolCallId, toolName, message));
-            }
-
-            @Override
-            public void finished(
-                    UUID toolCallId,
-                    String toolName,
-                    ToolCallStatus status,
-                    int evidenceCount) {
-                sendUnchecked(session, StreamMessage.toolCallFinished(
-                        toolCallId,
-                        toolName,
-                        status.name(),
-                        evidenceCount));
-            }
-        };
+        return new WebSocketStreamEventSink(
+                streamMessage -> sendUnchecked(session, streamMessage));
     }
 
     private void sendUnchecked(WebSocketSession session, StreamMessage message) {

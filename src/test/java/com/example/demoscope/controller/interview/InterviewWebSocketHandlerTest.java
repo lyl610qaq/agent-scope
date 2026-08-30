@@ -22,6 +22,7 @@ import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.domain.interview.InterviewQuestion;
 import com.example.demoscope.domain.interview.InterviewSession;
 import com.example.demoscope.domain.interview.InterviewSnapshot;
+import com.example.demoscope.domain.evidence.EvidenceAnalysisFailureCode;
 import com.example.demoscope.domain.request.RequestMetadata;
 import com.example.demoscope.domain.user.SessionTokenService;
 import com.example.demoscope.domain.user.UserSessionStore;
@@ -148,6 +149,58 @@ class InterviewWebSocketHandlerTest {
                 assertFalse(content.contains("```"));
             }
         }
+    }
+
+    @Test
+    void sendsDegradedEvidenceAnalysisBeforeRenderedInterviewText() throws Exception {
+        InterviewStreamingFacade facade = mock(InterviewStreamingFacade.class);
+        UUID batchId = UUID.fromString("00000000-0000-0000-0000-000000000102");
+        doAnswer(invocation -> {
+            ToolCallEventSink eventSink =
+                    invocation.getArgument(3, ToolCallEventSink.class);
+            eventSink.started(batchId, 3, 2, 4);
+            eventSink.degraded(
+                    batchId,
+                    EvidenceAnalysisFailureCode.OLLAMA_UNAVAILABLE,
+                    2,
+                    8);
+            return new StreamedInterviewResult(
+                    "下一题：Spring Boot",
+                    activeSnapshot());
+        }).when(facade).create(
+                eq("user-42"),
+                any(),
+                any(),
+                any(ToolCallEventSink.class));
+        InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
+                facade,
+                interviewProvider(token -> "user-42"),
+                new InterviewResponseMapper(),
+                objectMapper,
+                clock);
+        List<String> sentPayloads = new ArrayList<>();
+
+        handler.handleTextMessage(sessionSendingTo(sentPayloads), new TextMessage("""
+                {
+                  "token": "Bearer valid-token",
+                  "action": "create",
+                  "direction": "JAVA_BACKEND",
+                  "difficulty": "MIDDLE"
+                }
+                """));
+
+        assertEquals(
+                List.of(
+                        "start",
+                        "evidence_analysis_started",
+                        "evidence_analysis_degraded",
+                        "delta",
+                        "snapshot",
+                        "done"),
+                types(sentPayloads));
+        JsonNode degraded = objectMapper.readTree(sentPayloads.get(2));
+        assertEquals(3, degraded.path("round").asInt());
+        assertEquals("OLLAMA_UNAVAILABLE", degraded.path("reason").asText());
     }
 
     @Test

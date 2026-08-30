@@ -2,9 +2,9 @@ package com.example.demoscope.controller.interview;
 
 import com.example.demoscope.biz.interview.InterviewUserProvider;
 import com.example.demoscope.common.tool.ToolCallEventSink;
-import com.example.demoscope.common.tool.ToolCallStatus;
 import com.example.demoscope.common.request.RequestMetadataContextHolder;
 import com.example.demoscope.controller.stream.StreamMessage;
+import com.example.demoscope.controller.stream.WebSocketStreamEventSink;
 import com.example.demoscope.domain.auth.AuthenticationServiceUnavailableException;
 import com.example.demoscope.domain.auth.UnauthenticatedUserException;
 import com.example.demoscope.domain.request.RequestMetadata;
@@ -179,35 +179,8 @@ public class InterviewWebSocketHandler extends TextWebSocketHandler {
     }
 
     private ToolCallEventSink toolCallEventSink(WebSocketSession session) {
-        return new ToolCallEventSink() {
-            @Override
-            public void started(String toolName, String message) {
-                sendUnchecked(session, StreamMessage.toolCallStarted(toolName, message));
-            }
-
-            @Override
-            public void finished(String toolName, ToolCallStatus status, int evidenceCount) {
-                sendUnchecked(session, StreamMessage.toolCallFinished(toolName, status.name(), evidenceCount));
-            }
-
-            @Override
-            public void started(UUID toolCallId, String toolName, String message) {
-                sendUnchecked(session, StreamMessage.toolCallStarted(toolCallId, toolName, message));
-            }
-
-            @Override
-            public void finished(
-                    UUID toolCallId,
-                    String toolName,
-                    ToolCallStatus status,
-                    int evidenceCount) {
-                sendUnchecked(session, StreamMessage.toolCallFinished(
-                        toolCallId,
-                        toolName,
-                        status.name(),
-                        evidenceCount));
-            }
-        };
+        return new WebSocketStreamEventSink(
+                streamMessage -> sendUnchecked(session, streamMessage));
     }
 
     private void sendText(WebSocketSession session, String text) {
