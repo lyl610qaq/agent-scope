@@ -126,6 +126,7 @@ public class AgentMemoryConfig {
     }
 
     @Bean
+    @ConditionalOnBean(EvidencePromptRenderer.class)
     PromptContextBuilder promptContextBuilder(
             EvidencePromptRenderer evidencePromptRenderer) {
         return new PromptContextBuilder(evidencePromptRenderer);
