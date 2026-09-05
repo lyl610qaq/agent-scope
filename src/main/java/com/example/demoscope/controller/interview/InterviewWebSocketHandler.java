@@ -19,6 +19,8 @@ import java.io.UncheckedIOException;
 import java.time.Clock;
 import java.util.Locale;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -38,6 +40,7 @@ public class InterviewWebSocketHandler extends TextWebSocketHandler {
     private final InterviewResponseMapper responseMapper;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final boolean evidenceAnalysisEventsEnabled;
 
     public InterviewWebSocketHandler(
             InterviewStreamingFacade interviewStreamingFacade,
@@ -45,11 +48,30 @@ public class InterviewWebSocketHandler extends TextWebSocketHandler {
             InterviewResponseMapper responseMapper,
             ObjectMapper objectMapper,
             Clock clock) {
+        this(
+                interviewStreamingFacade,
+                interviewUserProvider,
+                responseMapper,
+                objectMapper,
+                clock,
+                true);
+    }
+
+    @Autowired
+    public InterviewWebSocketHandler(
+            InterviewStreamingFacade interviewStreamingFacade,
+            InterviewUserProvider interviewUserProvider,
+            InterviewResponseMapper responseMapper,
+            ObjectMapper objectMapper,
+            Clock clock,
+            @Value("${agentscope.evidence-analysis.websocket-events-enabled:true}")
+            boolean evidenceAnalysisEventsEnabled) {
         this.interviewStreamingFacade = interviewStreamingFacade;
         this.interviewUserProvider = interviewUserProvider;
         this.responseMapper = responseMapper;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.evidenceAnalysisEventsEnabled = evidenceAnalysisEventsEnabled;
     }
 
     @Override
@@ -180,7 +202,8 @@ public class InterviewWebSocketHandler extends TextWebSocketHandler {
 
     private ToolCallEventSink toolCallEventSink(WebSocketSession session) {
         return new WebSocketStreamEventSink(
-                streamMessage -> sendUnchecked(session, streamMessage));
+                streamMessage -> sendUnchecked(session, streamMessage),
+                evidenceAnalysisEventsEnabled);
     }
 
     private void sendText(WebSocketSession session, String text) {

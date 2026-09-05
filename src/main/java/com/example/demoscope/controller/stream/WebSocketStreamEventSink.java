@@ -18,11 +18,19 @@ public final class WebSocketStreamEventSink
             WebSocketStreamEventSink.class);
 
     private final Consumer<StreamMessage> emitter;
+    private final boolean evidenceEventsEnabled;
     private final ConcurrentMap<UUID, Integer> batchRounds =
             new ConcurrentHashMap<>();
 
     public WebSocketStreamEventSink(Consumer<StreamMessage> emitter) {
+        this(emitter, true);
+    }
+
+    public WebSocketStreamEventSink(
+            Consumer<StreamMessage> emitter,
+            boolean evidenceEventsEnabled) {
         this.emitter = Objects.requireNonNull(emitter, "emitter");
+        this.evidenceEventsEnabled = evidenceEventsEnabled;
     }
 
     @Override
@@ -71,6 +79,9 @@ public final class WebSocketStreamEventSink
             int round,
             int sourceCount,
             int itemCount) {
+        if (!evidenceEventsEnabled) {
+            return;
+        }
         UUID id = Objects.requireNonNull(batchId, "batchId");
         batchRounds.put(id, round);
         emit(StreamMessage.evidenceAnalysisStarted(
@@ -86,6 +97,9 @@ public final class WebSocketStreamEventSink
             int selectedCount,
             int conflictCount,
             long durationMs) {
+        if (!evidenceEventsEnabled) {
+            return;
+        }
         UUID id = Objects.requireNonNull(batchId, "batchId");
         emit(StreamMessage.evidenceAnalysisCompleted(
                 id,
@@ -101,6 +115,9 @@ public final class WebSocketStreamEventSink
             EvidenceAnalysisFailureCode reason,
             int selectedCount,
             long durationMs) {
+        if (!evidenceEventsEnabled) {
+            return;
+        }
         UUID id = Objects.requireNonNull(batchId, "batchId");
         emit(StreamMessage.evidenceAnalysisDegraded(
                 id,

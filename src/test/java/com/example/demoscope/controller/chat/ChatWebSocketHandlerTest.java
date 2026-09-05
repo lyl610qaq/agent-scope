@@ -197,6 +197,46 @@ class ChatWebSocketHandlerTest {
     }
 
     @Test
+    void suppressesEvidenceEventsWhenConfiguredOff() throws Exception {
+        StreamingAgentChatService chatService = mock(StreamingAgentChatService.class);
+        UUID batchId = UUID.fromString("00000000-0000-0000-0000-000000000103");
+        doAnswer(invocation -> {
+            ToolCallEventSink eventSink =
+                    invocation.getArgument(4, ToolCallEventSink.class);
+            eventSink.started(batchId, 0, 1, 1);
+            eventSink.completed(batchId, 1, 0, 3);
+            @SuppressWarnings("unchecked")
+            Consumer<String> onDelta = invocation.getArgument(3, Consumer.class);
+            onDelta.accept("answer");
+            return "answer";
+        }).when(chatService).chat(
+                eq("user-42"),
+                eq("conversation-a"),
+                eq("question"),
+                any(),
+                any(ToolCallEventSink.class));
+        ChatWebSocketHandler handler = new ChatWebSocketHandler(
+                chatService,
+                localProvider(token -> "user-42"),
+                objectMapper,
+                clock,
+                false);
+        List<String> sentPayloads = new ArrayList<>();
+
+        handler.handleTextMessage(sessionSendingTo(sentPayloads), new TextMessage("""
+                {
+                  "token": "Bearer valid-token",
+                  "conversationId": "conversation-a",
+                  "message": "question"
+                }
+                """));
+
+        assertEquals(
+                List.of("start", "delta", "done"),
+                types(sentPayloads));
+    }
+
+    @Test
     void sendsErrorWhenTokenIsMissing() throws Exception {
         StreamingAgentChatService chatService = mock(StreamingAgentChatService.class);
         ChatWebSocketHandler handler = new ChatWebSocketHandler(

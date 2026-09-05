@@ -14,6 +14,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Clock;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.socket.TextMessage;
@@ -27,16 +29,29 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private final CurrentUserProvider currentUserProvider;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final boolean evidenceAnalysisEventsEnabled;
 
     public ChatWebSocketHandler(
             StreamingAgentChatService chatService,
             CurrentUserProvider currentUserProvider,
             ObjectMapper objectMapper,
             Clock clock) {
+        this(chatService, currentUserProvider, objectMapper, clock, true);
+    }
+
+    @Autowired
+    public ChatWebSocketHandler(
+            StreamingAgentChatService chatService,
+            CurrentUserProvider currentUserProvider,
+            ObjectMapper objectMapper,
+            Clock clock,
+            @Value("${agentscope.evidence-analysis.websocket-events-enabled:true}")
+            boolean evidenceAnalysisEventsEnabled) {
         this.chatService = chatService;
         this.currentUserProvider = currentUserProvider;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.evidenceAnalysisEventsEnabled = evidenceAnalysisEventsEnabled;
     }
 
     @Override
@@ -91,7 +106,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
 
     private ToolCallEventSink toolCallEventSink(WebSocketSession session) {
         return new WebSocketStreamEventSink(
-                streamMessage -> sendUnchecked(session, streamMessage));
+                streamMessage -> sendUnchecked(session, streamMessage),
+                evidenceAnalysisEventsEnabled);
     }
 
     private void sendUnchecked(WebSocketSession session, StreamMessage message) {

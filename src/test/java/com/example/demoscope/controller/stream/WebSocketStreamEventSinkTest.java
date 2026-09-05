@@ -85,4 +85,24 @@ class WebSocketStreamEventSinkTest {
             assertThat(message.round()).isZero();
         });
     }
+
+    @Test
+    void suppressesOnlyEvidenceEventsWhenTheyAreDisabled() {
+        List<StreamMessage> messages = new ArrayList<>();
+        WebSocketStreamEventSink sink =
+                new WebSocketStreamEventSink(messages::add, false);
+        UUID batchId = UUID.fromString(
+                "00000000-0000-0000-0000-000000000706");
+
+        sink.started("query_database", "querying");
+        sink.started(batchId, 2, 1, 3);
+        sink.completed(batchId, 2, 0, 8);
+        sink.finished("query_database", ToolCallStatus.SUCCESS, 2);
+
+        assertThat(messages)
+                .extracting(StreamMessage::type)
+                .containsExactly(
+                        "tool_call_started",
+                        "tool_call_finished");
+    }
 }

@@ -204,6 +204,46 @@ class InterviewWebSocketHandlerTest {
     }
 
     @Test
+    void suppressesEvidenceEventsWhenConfiguredOff() throws Exception {
+        InterviewStreamingFacade facade = mock(InterviewStreamingFacade.class);
+        UUID batchId = UUID.fromString("00000000-0000-0000-0000-000000000104");
+        doAnswer(invocation -> {
+            ToolCallEventSink eventSink =
+                    invocation.getArgument(3, ToolCallEventSink.class);
+            eventSink.started(batchId, 0, 1, 1);
+            eventSink.completed(batchId, 1, 0, 3);
+            return new StreamedInterviewResult(
+                    "下一题：Spring Boot",
+                    activeSnapshot());
+        }).when(facade).create(
+                eq("user-42"),
+                any(),
+                any(),
+                any(ToolCallEventSink.class));
+        InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
+                facade,
+                interviewProvider(token -> "user-42"),
+                new InterviewResponseMapper(),
+                objectMapper,
+                clock,
+                false);
+        List<String> sentPayloads = new ArrayList<>();
+
+        handler.handleTextMessage(sessionSendingTo(sentPayloads), new TextMessage("""
+                {
+                  "token": "Bearer valid-token",
+                  "action": "create",
+                  "direction": "JAVA_BACKEND",
+                  "difficulty": "MIDDLE"
+                }
+                """));
+
+        assertEquals(
+                List.of("start", "delta", "snapshot", "done"),
+                types(sentPayloads));
+    }
+
+    @Test
     void sendsOnlyErrorWhenCreateConfigurationIsMissing() throws Exception {
         InterviewStreamingFacade facade = mock(InterviewStreamingFacade.class);
         InterviewWebSocketHandler handler = new InterviewWebSocketHandler(
