@@ -100,6 +100,20 @@ class QuestionRuleValidatorTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void rejectsOversizedComparisonsBeforeNormalizationAndHashing() {
+        var rules = new QuestionRuleValidator(properties);
+        assertThatThrownBy(() -> rules.check(request(), draft("Explain Java collections"),
+                List.of("x".repeat(2001)))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> rules.check(request(), draft("Explain Java collections"),
+                java.util.Collections.nCopies(4, "A previously rejected question")))
+                .isInstanceOf(IllegalArgumentException.class);
+        var old = question("x".repeat(2001));
+        var request = new QuestionReviewRequest(snapshot(List.of(old)), InterviewQuestion.Type.MAIN, 2, null);
+        assertThatThrownBy(() -> rules.check(request, draft("Explain Java collections"), List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private static QuestionReviewRequest request() {
         return new QuestionReviewRequest(snapshot(List.of()), InterviewQuestion.Type.MAIN, 1, null);
     }

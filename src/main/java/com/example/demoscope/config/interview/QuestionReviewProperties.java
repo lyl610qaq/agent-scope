@@ -2,7 +2,8 @@ package com.example.demoscope.config.interview;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.regex.Pattern;
+import com.google.re2j.Pattern;
+import com.google.re2j.PatternSyntaxException;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties("agentscope.interview.question-review")
@@ -20,8 +21,8 @@ public class QuestionReviewProperties {
             "REDIS", "MYSQL", "POSTGRESQL", "COLLECTIONS", "ENGINEERING");
     private List<String> blockedPatterns = List.of(
             "\\{\\{[^{}\\r\\n]{1,256}\\}\\}|\\$\\{[^{}\\r\\n]{1,256}\\}",
-            "(?im)^[ \\t]{0,16}(?:answer|solution|\\u53c2\\u8003\\u7b54\\u6848|"
-                    + "\\u6807\\u51c6\\u7b54\\u6848|\\u7b54\\u6848)[ \\t]{0,16}[:\\uFF1A]");
+            "(?im)^[ \\t]{0,16}(?:answer|solution|\u53c2\u8003\u7b54\u6848|"
+                    + "\u6807\u51c6\u7b54\u6848|\u7b54\u6848)[ \\t]{0,16}[:\uFF1A]");
     private List<String> technicalExamples = List.of();
     private List<String> nonTechnicalExamples = List.of();
 
@@ -48,9 +49,14 @@ public class QuestionReviewProperties {
         return blockedPatterns.stream().map(QuestionReviewProperties::compileRestricted).toList();
     }
 
-    // Restrict deployment rules to bounded atom repeats; groups cannot be quantified.
+    // RE2/J provides non-backtracking matching; this additional policy restricts rule syntax.
     private static Pattern compileRestricted(String expression) {
-        Pattern pattern = Pattern.compile(expression);
+        Pattern pattern;
+        try {
+            pattern = Pattern.compile(expression);
+        } catch (PatternSyntaxException exception) {
+            throw new IllegalArgumentException("blocked-patterns contains unsupported RE2 syntax", exception);
+        }
         boolean inClass = false;
         for (int i = 0; i < expression.length(); i++) {
             char c = expression.charAt(i);

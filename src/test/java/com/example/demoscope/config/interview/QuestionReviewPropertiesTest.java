@@ -75,12 +75,22 @@ class QuestionReviewPropertiesTest {
     @Test
     void rejectsInvalidOrUnsafeRegularExpressionsBeforeUse() {
         for (String pattern : List.of("[", "(a+)+$", "(a|aa){2,100}", "a*",
-                "(?=answer)", "(a)\\1", "a{1,}", "a{1,10000}")) {
+                "(?=answer)", "(a)\\1", "a{1,}", "a{1,10000}", "\\c[(a+)+$")) {
             var properties = new QuestionReviewProperties();
             properties.setBlockedPatterns(List.of(pattern));
             assertThatThrownBy(properties::validate).as(pattern)
                     .isInstanceOf(IllegalArgumentException.class);
         }
+    }
+
+    @Test
+    void usesNonBacktrackingEngineForCombinationsOfBoundedRepeats() {
+        var properties = new QuestionReviewProperties();
+        properties.setBlockedPatterns(List.of("^" + "a{0,256}".repeat(16) + "b$"));
+        properties.validate();
+        var pattern = properties.compiledPatterns().get(0);
+        assertThat(pattern.getClass().getName()).isEqualTo("com.google.re2j.Pattern");
+        assertThat(pattern.matcher("a".repeat(100) + "!").find()).isFalse();
     }
 
     @Test
