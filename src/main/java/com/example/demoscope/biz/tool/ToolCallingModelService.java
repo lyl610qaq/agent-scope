@@ -113,11 +113,14 @@ public final class ToolCallingModelService {
                 analysisQuery,
                 userPrompt);
         Optional<EvidenceRequirement> requirement =
-                evidenceRequirementPolicy.requirementFor(safeAnalysisQuery);
+                com.example.demoscope.common.llm.QuestionReviewBudgetContext.drafting()
+                        ? Optional.empty() : evidenceRequirementPolicy.requirementFor(safeAnalysisQuery);
         boolean evidenceSatisfied = requirement.isEmpty();
 
         for (int round = 0; round < maxRounds; round++) {
+            com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
             OpenAiChatCompletion completion = model.complete(messages, registry.definitions());
+            com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
             if (completion.toolCalls().isEmpty()) {
                 if (evidenceSatisfied) {
                     return contentOf(completion);
@@ -164,6 +167,14 @@ public final class ToolCallingModelService {
             ToolCallContext context,
             Consumer<String> onDelta) {
         Objects.requireNonNull(onDelta, "onDelta");
+        com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
+        if (com.example.demoscope.common.llm.QuestionReviewBudgetContext.drafting())
+            throw new com.example.demoscope.domain.interview.QuestionReviewFailure(
+                    com.example.demoscope.constant.interview.QuestionReviewCode.INVALID_REVIEW);
+        Consumer<String> safeOnDelta = delta -> {
+            com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
+            onDelta.accept(delta);
+        };
         List<OpenAiChatMessage> messages = initialMessages(systemPrompt, userPrompt);
         ToolCallContext safeContext = safeContext(context);
         String safeAnalysisQuery = safeAnalysisQuery(
@@ -174,18 +185,23 @@ public final class ToolCallingModelService {
         boolean evidenceSatisfied = requirement.isEmpty();
 
         for (int round = 0; round < maxRounds; round++) {
+            com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
             List<String> bufferedDeltas = new ArrayList<>();
             boolean streamDirectly = evidenceSatisfied
                     && registry.definitions().isEmpty();
             Consumer<String> roundConsumer = streamDirectly
-                    ? onDelta
-                    : bufferedDeltas::add;
+                    ? safeOnDelta
+                    : delta -> {
+                        com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
+                        bufferedDeltas.add(delta);
+                    };
             OpenAiChatCompletion completion =
                     model.completeStream(messages, registry.definitions(), roundConsumer);
+            com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
             if (completion.toolCalls().isEmpty()) {
                 if (evidenceSatisfied) {
                     if (!streamDirectly) {
-                        bufferedDeltas.forEach(onDelta);
+                        bufferedDeltas.forEach(safeOnDelta);
                     }
                     return contentOf(completion);
                 }
@@ -208,7 +224,7 @@ public final class ToolCallingModelService {
                             originalResults(executed));
         }
 
-        onDelta.accept(MAX_ROUNDS_CLARIFICATION);
+        safeOnDelta.accept(MAX_ROUNDS_CLARIFICATION);
         return MAX_ROUNDS_CLARIFICATION;
     }
 
@@ -219,6 +235,13 @@ public final class ToolCallingModelService {
         String effectiveSystemPrompt = registry.definitions().isEmpty()
                 ? systemPrompt
                 : promptPolicy.apply(systemPrompt);
+        if (com.example.demoscope.common.llm.QuestionReviewBudgetContext.drafting()) {
+            effectiveSystemPrompt = systemPrompt + "\nGenerate an unapproved draft only. "
+                    + "General foundation questions may have no external references. "
+                    + "Use available tools for component behavior, versions and configuration. "
+                    + "An independent review must approve before publication. "
+                    + "Return only the requested JSON schema, not an answer or a list of source URLs.";
+        }
         messages.add(OpenAiChatMessage.system(effectiveSystemPrompt));
         messages.add(OpenAiChatMessage.user(userPrompt));
         return messages;
@@ -231,6 +254,7 @@ public final class ToolCallingModelService {
         messages.add(OpenAiChatMessage.assistant(completion.content(), completion.toolCalls()));
         List<ExecutedToolCall> executed = new ArrayList<>();
         for (OpenAiToolCall call : completion.toolCalls()) {
+            com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
             ToolCallResult result = executeToolCall(call, context);
             executed.add(new ExecutedToolCall(call, result));
         }
@@ -242,6 +266,7 @@ public final class ToolCallingModelService {
             ToolCallContext context,
             int round,
             String analysisQuery) {
+        com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
         EvidenceAnalysisResult analysis = evidenceAnalysisPipeline.analyze(
                 new EvidenceAnalysisCommand(
                         context.userId(),
@@ -252,6 +277,7 @@ public final class ToolCallingModelService {
                         analysisQuery,
                         toolEvidenceBatchMapper.map(executed),
                         context.eventSink()));
+        com.example.demoscope.common.llm.QuestionReviewBudgetContext.recordEvidence(analysis);
         return toolEvidenceResultAssembler.assemble(executed, analysis);
     }
 
@@ -309,6 +335,7 @@ public final class ToolCallingModelService {
             JsonNode parsedArguments = parseArguments(call.argumentsJson());
             context.eventSink().started(toolName, "正在调用 " + toolName);
             toolStarted = true;
+            com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
             result = executeResolvedTool(tool, call, parsedArguments, context, toolCallId);
         }
         catch (InvalidToolArgumentsException exception) {
@@ -451,6 +478,7 @@ public final class ToolCallingModelService {
                 toolCallId,
                 context.eventSink());
         try {
+            com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
             return tool.execute(
                     new ToolCallArguments(call.argumentsJson(), parsedArguments),
                     childContext);

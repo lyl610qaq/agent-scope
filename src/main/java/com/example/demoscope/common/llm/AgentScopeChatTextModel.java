@@ -125,6 +125,19 @@ public class AgentScopeChatTextModel
         return completion.content() == null ? "" : completion.content();
     }
 
+    public String generate(String systemPrompt, String userPrompt, Duration timeout) {
+        QuestionReviewBudgetContext.check();
+        validateApiKey();
+        if (timeout == null || timeout.isNegative() || timeout.isZero())
+            throw new IllegalArgumentException("timeout must be positive");
+        String body = requestBody(promptMessages(systemPrompt, userPrompt), List.of(), false);
+        logModelRequestSafely(false, 0, body);
+        var completion = executeRecorded(false, body,
+                () -> sendJsonRequest(body, QuestionReviewBudgetContext.timeout(timeout)));
+        QuestionReviewBudgetContext.check();
+        return completion.content() == null ? "" : completion.content();
+    }
+
     @Override
     public void generateStream(
             String systemPrompt,
@@ -287,7 +300,12 @@ public class AgentScopeChatTextModel
     }
 
     private CallResult<OpenAiChatCompletion> sendJsonRequest(String requestBody) {
-        HttpRequest request = buildRequest(requestBody);
+        return sendJsonRequest(requestBody, QuestionReviewBudgetContext.timeout(REQUEST_TIMEOUT));
+    }
+
+    private CallResult<OpenAiChatCompletion> sendJsonRequest(String requestBody, Duration timeout) {
+        QuestionReviewBudgetContext.check();
+        HttpRequest request = buildRequest(requestBody, timeout);
         HttpResponse<String> response;
         try {
             response = httpClient.send(
@@ -369,9 +387,14 @@ public class AgentScopeChatTextModel
     }
 
     private HttpRequest buildRequest(String requestBody) {
+        return buildRequest(requestBody, QuestionReviewBudgetContext.timeout(REQUEST_TIMEOUT));
+    }
+
+    private HttpRequest buildRequest(String requestBody, Duration timeout) {
+        QuestionReviewBudgetContext.check();
         return HttpRequest.newBuilder()
                 .uri(completionsUri)
-                .timeout(REQUEST_TIMEOUT)
+                .timeout(timeout)
                 .header("Authorization", "Bearer " + validatedApiKey())
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody))

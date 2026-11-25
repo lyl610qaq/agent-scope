@@ -32,6 +32,7 @@ public class SiliconFlowEmbeddingClient implements EmbeddingClient {
 
     @Override
     public float[] embed(String input) {
+        com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
         String responseBody = restClient.post()
                 .uri("/embeddings")
                 .contentType(MediaType.APPLICATION_JSON)

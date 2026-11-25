@@ -42,6 +42,7 @@ public class DefaultTavilySearchClient implements TavilySearchClient {
 
     @Override
     public TavilySearchResponse search(TavilySearchRequest request) {
+        com.example.demoscope.common.llm.QuestionReviewBudgetContext.check();
         if (apiKey == null || apiKey.isBlank()) {
             throw new IllegalStateException("Tavily API key is not configured");
         }
@@ -52,7 +53,7 @@ public class DefaultTavilySearchClient implements TavilySearchClient {
 
         HttpRequest httpRequest = HttpRequest.newBuilder()
                 .uri(searchUri)
-                .timeout(timeout)
+                .timeout(com.example.demoscope.common.llm.QuestionReviewBudgetContext.timeout(timeout))
                 .header("Authorization", "Bearer " + apiKey)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody(request), StandardCharsets.UTF_8))
