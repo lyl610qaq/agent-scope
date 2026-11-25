@@ -1,18 +1,20 @@
 package com.example.demoscope.biz.interview;
 
 import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
-import com.example.demoscope.biz.rag.InterviewEvidenceProvider;
 import com.example.demoscope.biz.memory.InterviewMemoryContextProvider;
+import com.example.demoscope.biz.rag.InterviewEvidenceProvider;
+import com.example.demoscope.common.llm.QuestionReviewBudgetContext;
 import com.example.demoscope.common.tool.ToolCallContextHolder;
 import com.example.demoscope.domain.evidence.EvidenceAnalysisCommand;
 import com.example.demoscope.domain.evidence.EvidenceAnalysisResult;
+import com.example.demoscope.domain.interview.InterviewAiContracts;
 import com.example.demoscope.domain.interview.InterviewMemoryWriter;
 import com.example.demoscope.domain.interview.InterviewQuestion;
 import com.example.demoscope.domain.interview.InterviewSnapshot;
-import com.example.demoscope.domain.interview.InterviewAiContracts;
-import com.example.demoscope.domain.rag.KnowledgeChunk;
 import com.example.demoscope.domain.memory.LongTermMemory;
 import com.example.demoscope.domain.memory.MemoryTurn;
+import com.example.demoscope.domain.rag.KnowledgeChunk;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -105,6 +107,15 @@ public class InterviewAgentOrchestrator {
     private InterviewAgentOutput run(
             InterviewSnapshot snapshot,
             InterviewAgentTask task) {
+        var prepared = prepare(snapshot, task);
+        remember(prepared.context(), prepared.output());
+        return prepared.output();
+    }
+
+    public record PreparedAgentTurn(AgentPromptContext context, InterviewAgentOutput output) {}
+
+    public PreparedAgentTurn prepare(InterviewSnapshot snapshot, InterviewAgentTask task) {
+        QuestionReviewBudgetContext.check();
         AgentPromptContext baseContext = new AgentPromptContext(
                 snapshot,
                 task,
@@ -115,12 +126,14 @@ public class InterviewAgentOrchestrator {
                 null,
                 null);
         RouterDecision decision = route(baseContext, task);
+        QuestionReviewBudgetContext.check();
         AgentPromptContext routedContext =
                 baseContext.withRouterDecision(decision);
         List<KnowledgeChunk> evidence = retrieveEvidence(
                 snapshot,
                 routedContext,
                 task);
+        QuestionReviewBudgetContext.check();
         EvidenceAnalysisResult analysis = evidenceAnalysisPipeline.analyze(
                 new EvidenceAnalysisCommand(
                         snapshot.session().userId(),
@@ -139,14 +152,27 @@ public class InterviewAgentOrchestrator {
                     "No interview target agent registered: "
                             + decision.nextAgent());
         }
-        InterviewAgentOutput output = target.run(targetContext);
-        remember(targetContext, output);
-        return output;
+        QuestionReviewBudgetContext.check();
+        InterviewAgentOutput output = task.type() == InterviewAgentTask.Type.GENERATE_MAIN_QUESTION
+                ? QuestionReviewBudgetContext.draft(() -> target.run(targetContext))
+                : target.run(targetContext);
+        QuestionReviewBudgetContext.check();
+        return new PreparedAgentTurn(targetContext.withEvidenceAnalysis(
+                QuestionReviewBudgetContext.augment(analysis)), output);
+    }
+
+    public void rememberPrepared(AgentPromptContext context, InterviewAgentOutput output,
+            InterviewSnapshot committed) {
+        var updated = new AgentPromptContext(committed, context.task(), context.currentQuestion(),
+                context.candidateAnswer(), context.shortTermMemory(), context.longTermMemory(),
+                context.evidenceAnalysis(), context.routerDecision());
+        remember(updated, output);
     }
 
     private RouterDecision route(
             AgentPromptContext context,
             InterviewAgentTask task) {
+        QuestionReviewBudgetContext.check();
         try {
             RouterDecision decision = routerAgent.route(context);
             if (task.allowedAgents().contains(decision.nextAgent())) {
@@ -154,6 +180,7 @@ public class InterviewAgentOrchestrator {
             }
             log.warn("Interview router selected disallowed agent");
         } catch (RuntimeException exception) {
+            QuestionReviewBudgetContext.check();
             log.warn("Interview router failed");
         }
         return new RouterDecision(
@@ -168,10 +195,13 @@ public class InterviewAgentOrchestrator {
             InterviewSnapshot snapshot,
             AgentPromptContext context,
             InterviewAgentTask task) {
+        QuestionReviewBudgetContext.check();
         try {
             RagQueryPlan plan = plannerAgent.plan(context);
+            QuestionReviewBudgetContext.check();
             return evidenceProvider.retrieve(plan, maxEvidence);
         } catch (RuntimeException exception) {
+            QuestionReviewBudgetContext.check();
             log.warn("Interview RAG planner failed");
             try {
                 return evidenceProvider.retrieve(fallbackQuery(snapshot, task));
@@ -188,6 +218,7 @@ public class InterviewAgentOrchestrator {
         try {
             MemoryWriteDecision decision =
                     memoryManagerAgent.decide(context, output);
+            QuestionReviewBudgetContext.check();
             memoryWriter.write(context.snapshot(), decision);
         } catch (RuntimeException exception) {
             log.warn("Interview memory manager failed");
@@ -195,18 +226,22 @@ public class InterviewAgentOrchestrator {
     }
 
     private List<MemoryTurn> safeShortTerm(InterviewSnapshot snapshot) {
+        QuestionReviewBudgetContext.check();
         try {
             return memoryContextProvider.shortTerm(snapshot);
         } catch (RuntimeException exception) {
+            QuestionReviewBudgetContext.check();
             log.warn("Interview short-term memory context failed");
             return List.of();
         }
     }
 
     private List<LongTermMemory> safeLongTerm(InterviewSnapshot snapshot) {
+        QuestionReviewBudgetContext.check();
         try {
             return memoryContextProvider.longTerm(snapshot);
         } catch (RuntimeException exception) {
+            QuestionReviewBudgetContext.check();
             log.warn("Interview long-term memory context failed");
             return List.of();
         }

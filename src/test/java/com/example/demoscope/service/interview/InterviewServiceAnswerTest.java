@@ -49,7 +49,7 @@ class InterviewServiceAnswerTest {
         questionGenerator = mock(InterviewQuestionGenerator.class);
         evaluator = mock(InterviewAnswerEvaluator.class);
         AtomicLong ids = new AtomicLong(1000);
-        service = new InterviewService(
+        service = com.example.demoscope.testsupport.interview.QuestionTurnFixtures.service(
                 repository,
                 questionGenerator,
                 evaluator,

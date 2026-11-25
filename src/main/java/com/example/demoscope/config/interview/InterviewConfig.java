@@ -1,12 +1,12 @@
 package com.example.demoscope.config.interview;
 
 import com.example.demoscope.biz.auth.CurrentUserProvider;
+import com.example.demoscope.biz.evidence.ComponentEvidenceTool;
+import com.example.demoscope.biz.evidence.ComponentKnowledgeConfigRepository;
 import com.example.demoscope.biz.evidence.EvidenceAnalysisPipeline;
 import com.example.demoscope.biz.evidence.EvidencePromptRenderer;
-import com.example.demoscope.biz.interview.DefaultInterviewUserProvider;
-import com.example.demoscope.biz.interview.AgenticInterviewAnswerEvaluator;
-import com.example.demoscope.biz.interview.AgenticInterviewQuestionGenerator;
 import com.example.demoscope.biz.interview.AgenticInterviewReportGenerator;
+import com.example.demoscope.biz.interview.DefaultInterviewUserProvider;
 import com.example.demoscope.biz.interview.InterviewAgentOrchestrator;
 import com.example.demoscope.biz.interview.InterviewEvidenceMapper;
 import com.example.demoscope.biz.interview.InterviewMemoryManagerAgent;
@@ -15,10 +15,10 @@ import com.example.demoscope.biz.interview.InterviewRouterAgent;
 import com.example.demoscope.biz.interview.InterviewTargetAgent;
 import com.example.demoscope.biz.interview.InterviewTargetPromptBuilder;
 import com.example.demoscope.biz.interview.InterviewUserProvider;
-import com.example.demoscope.biz.interview.ModelInterviewerAgent;
 import com.example.demoscope.biz.interview.ModelInterviewMemoryManagerAgent;
 import com.example.demoscope.biz.interview.ModelInterviewRagPlannerAgent;
 import com.example.demoscope.biz.interview.ModelInterviewRouterAgent;
+import com.example.demoscope.biz.interview.ModelInterviewerAgent;
 import com.example.demoscope.biz.interview.ModelJavaSkillAgent;
 import com.example.demoscope.biz.interview.ModelProjectAgent;
 import com.example.demoscope.biz.interview.ModelScoreAgent;
@@ -26,25 +26,38 @@ import com.example.demoscope.biz.interview.ModelScoreReviewAgent;
 import com.example.demoscope.biz.interview.ScoreDraftGenerator;
 import com.example.demoscope.biz.interview.ScoreReviewAgent;
 import com.example.demoscope.biz.interview.ScoreReviewBiz;
+import com.example.demoscope.biz.interview.question.InterviewQuestionTurnBiz;
+import com.example.demoscope.biz.interview.question.ModelQuestionReviewAgent;
+import com.example.demoscope.biz.interview.question.QuestionReviewBiz;
+import com.example.demoscope.biz.interview.question.QuestionReviewEvidenceSupplier;
+import com.example.demoscope.biz.interview.question.QuestionReviewValidator;
+import com.example.demoscope.biz.interview.question.QuestionRuleValidator;
+import com.example.demoscope.biz.interview.question.QuestionSimilarity;
 import com.example.demoscope.biz.memory.DefaultInterviewMemoryWriter;
-import com.example.demoscope.biz.rag.InterviewEvidenceProvider;
 import com.example.demoscope.biz.memory.InterviewMemoryContextProvider;
-import com.example.demoscope.service.interview.InterviewService;
-import com.example.demoscope.domain.interview.InterviewAnswerEvaluator;
-import com.example.demoscope.domain.interview.InterviewMemoryWriter;
-import com.example.demoscope.domain.interview.InterviewQuestionGenerator;
-import com.example.demoscope.domain.interview.InterviewReportGenerator;
-import com.example.demoscope.domain.interview.InterviewRepository;
-import com.example.demoscope.biz.tool.ToolCallingModelService;
-import com.example.demoscope.common.llm.InterviewAiJsonClient;
-import com.example.demoscope.common.jdbc.JdbcInterviewRepository;
-import com.example.demoscope.common.embedding.EmbeddingClient;
-import com.example.demoscope.domain.rag.KnowledgeRetriever;
 import com.example.demoscope.biz.memory.LongTermMemoryPolicy;
-import com.example.demoscope.domain.memory.LongTermMemoryRepository;
-import com.example.demoscope.domain.memory.ShortTermMemoryStore;
+import com.example.demoscope.biz.rag.InterviewEvidenceProvider;
+import com.example.demoscope.biz.tool.ToolCallingModelService;
+import com.example.demoscope.biz.tool.ToolEvidenceBatchMapper;
+import com.example.demoscope.common.embedding.EmbeddingClient;
+import com.example.demoscope.common.jdbc.JdbcInterviewRepository;
+import com.example.demoscope.common.llm.AgentScopeChatTextModel;
+import com.example.demoscope.common.llm.InterviewAiJsonClient;
+import com.example.demoscope.common.llm.QuestionReviewBudgetContext;
+import com.example.demoscope.common.llm.QuestionReviewExecutor;
+import com.example.demoscope.common.llm.QuestionReviewJsonClient;
 import com.example.demoscope.config.auth.AuthProperties;
 import com.example.demoscope.config.memory.ShortTermMemoryProperties;
+import com.example.demoscope.constant.tool.DefaultComponentKnowledgeConfigs;
+import com.example.demoscope.domain.interview.InterviewMemoryWriter;
+import com.example.demoscope.domain.interview.InterviewQuestionTurn;
+import com.example.demoscope.domain.interview.InterviewReportGenerator;
+import com.example.demoscope.domain.interview.InterviewRepository;
+import com.example.demoscope.domain.memory.LongTermMemoryRepository;
+import com.example.demoscope.domain.memory.ShortTermMemoryStore;
+import com.example.demoscope.domain.rag.KnowledgeRetriever;
+import com.example.demoscope.service.interview.InterviewService;
+
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
@@ -60,6 +73,7 @@ import org.springframework.transaction.support.TransactionOperations;
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({
+        QuestionReviewProperties.class,
         ShortTermMemoryProperties.class,
         AuthProperties.class
 })
@@ -217,16 +231,55 @@ public class InterviewConfig {
                 maxEvidence);
     }
 
-    @Bean
-    InterviewQuestionGenerator interviewQuestionGenerator(
-            InterviewAgentOrchestrator orchestrator) {
-        return new AgenticInterviewQuestionGenerator(orchestrator);
+    @Bean(destroyMethod = "close")
+    QuestionReviewExecutor questionReviewExecutor() {
+        return new QuestionReviewExecutor(4);
     }
 
     @Bean
-    InterviewAnswerEvaluator interviewAnswerEvaluator(
-            InterviewAgentOrchestrator orchestrator) {
-        return new AgenticInterviewAnswerEvaluator(orchestrator);
+    QuestionReviewJsonClient questionReviewJsonClient(
+            AgentScopeChatTextModel model) {
+        return new QuestionReviewJsonClient(model::generate);
+    }
+
+    @Bean
+    QuestionReviewEvidenceSupplier questionReviewEvidenceSupplier(
+            java.util.Optional<ComponentEvidenceTool> tool,
+            java.util.Optional<ComponentKnowledgeConfigRepository> configs,
+            InterviewEvidenceProvider rag, InterviewEvidenceMapper mapper,
+            EvidenceAnalysisPipeline pipeline, ObjectMapper json) {
+        return new QuestionReviewEvidenceSupplier(tool,
+                configs.orElseGet(() -> DefaultComponentKnowledgeConfigs::values),
+                rag, mapper, pipeline, new ToolEvidenceBatchMapper(json), json);
+    }
+
+    @Bean
+    QuestionReviewBiz questionReviewBiz(
+            QuestionReviewProperties properties, EmbeddingClient embedding,
+            QuestionReviewJsonClient model, ObjectMapper json,
+            QuestionReviewEvidenceSupplier evidence) {
+        properties.validate();
+        return new QuestionReviewBiz(properties,
+                new QuestionRuleValidator(properties),
+                new QuestionSimilarity(text -> {
+                    QuestionReviewBudgetContext.check();
+                    var vector = embedding.embed(text);
+                    QuestionReviewBudgetContext.check();
+                    return vector;
+                }, properties),
+                new ModelQuestionReviewAgent(model, json, properties),
+                new QuestionReviewValidator(properties, evidence::isAuthoritative));
+    }
+
+    @Bean
+    InterviewQuestionTurn interviewQuestionTurn(
+            QuestionReviewProperties properties, QuestionReviewExecutor executor,
+            InterviewAgentOrchestrator orchestrator,
+            QuestionReviewBiz review,
+            QuestionReviewJsonClient model,
+            QuestionReviewEvidenceSupplier evidence, ObjectMapper json) {
+        return new InterviewQuestionTurnBiz(
+                properties, executor, orchestrator, review, model, evidence, json);
     }
 
     @Bean
@@ -252,8 +305,7 @@ public class InterviewConfig {
     @Bean
     InterviewService interviewService(
             InterviewRepository repository,
-            InterviewQuestionGenerator questionGenerator,
-            InterviewAnswerEvaluator answerEvaluator,
+            InterviewQuestionTurn questionTurn,
             InterviewReportGenerator reportGenerator,
             Clock clock,
             @Value("${agentscope.interview.max-main-questions:5}")
@@ -262,8 +314,7 @@ public class InterviewConfig {
             int maxFollowUps) {
         return new InterviewService(
                 repository,
-                questionGenerator,
-                answerEvaluator,
+                questionTurn,
                 reportGenerator,
                 clock,
                 UUID::randomUUID,

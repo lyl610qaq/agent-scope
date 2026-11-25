@@ -57,7 +57,7 @@ class AuthenticatedInterviewFlowTest {
         evaluator = new QueuedEvaluator();
         reportGenerator = new RetryableReportGenerator();
         AtomicLong ids = new AtomicLong(10_000);
-        InterviewService service = new InterviewService(
+        InterviewService service = com.example.demoscope.testsupport.interview.QuestionTurnFixtures.service(
                 repository,
                 questionGenerator,
                 evaluator,

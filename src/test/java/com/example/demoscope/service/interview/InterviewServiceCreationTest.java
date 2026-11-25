@@ -51,7 +51,7 @@ class InterviewServiceCreationTest {
     void setUp() {
         repository = new MutableInterviewRepository();
         generator = mock(InterviewQuestionGenerator.class);
-        service = new InterviewService(
+        service = com.example.demoscope.testsupport.interview.QuestionTurnFixtures.service(
                 repository,
                 generator,
                 mock(InterviewAnswerEvaluator.class),
@@ -162,7 +162,7 @@ class InterviewServiceCreationTest {
                 return false;
             }
         };
-        service = new InterviewService(
+        service = com.example.demoscope.testsupport.interview.QuestionTurnFixtures.service(
                 racingRepository,
                 generator,
                 mock(InterviewAnswerEvaluator.class),
@@ -190,7 +190,7 @@ class InterviewServiceCreationTest {
     void constructorRejectsUnsupportedQuestionLimits() {
         assertThrows(
                 IllegalArgumentException.class,
-                () -> new InterviewService(
+                () -> com.example.demoscope.testsupport.interview.QuestionTurnFixtures.service(
                         repository,
                         generator,
                         mock(InterviewAnswerEvaluator.class),

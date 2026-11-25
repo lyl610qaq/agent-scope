@@ -51,7 +51,7 @@ class InterviewServiceFinishTest {
         evaluator = mock(InterviewAnswerEvaluator.class);
         reportGenerator = mock(InterviewReportGenerator.class);
         AtomicLong ids = new AtomicLong(2000);
-        service = new InterviewService(
+        service = com.example.demoscope.testsupport.interview.QuestionTurnFixtures.service(
                 repository,
                 questionGenerator,
                 evaluator,

@@ -4,17 +4,18 @@ import com.example.demoscope.common.llm.TokenUsageContext;
 import com.example.demoscope.common.llm.TokenUsageContextHolder;
 import com.example.demoscope.common.tool.ToolCallContext;
 import com.example.demoscope.common.tool.ToolCallContextHolder;
+import com.example.demoscope.domain.interview.InterviewAiContracts;
 import com.example.demoscope.domain.interview.InterviewAnswer;
-import com.example.demoscope.domain.interview.InterviewAnswerEvaluator;
 import com.example.demoscope.domain.interview.InterviewQuestion;
-import com.example.demoscope.domain.interview.InterviewQuestionGenerator;
+import com.example.demoscope.domain.interview.InterviewQuestionTurn;
 import com.example.demoscope.domain.interview.InterviewReport;
 import com.example.demoscope.domain.interview.InterviewReportGenerator;
 import com.example.demoscope.domain.interview.InterviewRepository;
 import com.example.demoscope.domain.interview.InterviewServiceException;
 import com.example.demoscope.domain.interview.InterviewSession;
 import com.example.demoscope.domain.interview.InterviewSnapshot;
-import com.example.demoscope.domain.interview.InterviewAiContracts;
+import com.example.demoscope.domain.interview.PreparedInterviewTurn;
+
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
@@ -36,8 +37,7 @@ public final class InterviewService {
             "interview AI is temporarily unavailable";
 
     private final InterviewRepository repository;
-    private final InterviewQuestionGenerator questionGenerator;
-    private final InterviewAnswerEvaluator answerEvaluator;
+    private final InterviewQuestionTurn questionTurn;
     private final InterviewReportGenerator reportGenerator;
     private final Clock clock;
     private final Supplier<UUID> idSupplier;
@@ -46,20 +46,14 @@ public final class InterviewService {
 
     public InterviewService(
             InterviewRepository repository,
-            InterviewQuestionGenerator questionGenerator,
-            InterviewAnswerEvaluator answerEvaluator,
+            InterviewQuestionTurn questionTurn,
             InterviewReportGenerator reportGenerator,
             Clock clock,
             Supplier<UUID> idSupplier,
             int maxMainQuestions,
             int maxFollowUps) {
         this.repository = Objects.requireNonNull(repository, "repository");
-        this.questionGenerator = Objects.requireNonNull(
-                questionGenerator,
-                "questionGenerator");
-        this.answerEvaluator = Objects.requireNonNull(
-                answerEvaluator,
-                "answerEvaluator");
+        this.questionTurn = Objects.requireNonNull(questionTurn, "questionTurn");
         this.reportGenerator = Objects.requireNonNull(
                 reportGenerator,
                 "reportGenerator");
@@ -93,13 +87,16 @@ public final class InterviewService {
         }
 
         InterviewAiContracts.GeneratedQuestion generated;
+        PreparedInterviewTurn<InterviewAiContracts.GeneratedQuestion> prepared;
         try {
             InterviewSnapshot questionSnapshot = snapshot;
-            generated = withInterviewTokenUsageContext(
+            prepared = withInterviewTokenUsageContext(
                     questionSnapshot,
-                    () -> questionGenerator.generate(
+                    () -> questionTurn.prepareMain(
                             questionSnapshot,
                             mainQuestionNumber));
+            generated = prepared.value();
+            requirePublication(prepared, snapshot);
         } catch (RuntimeException exception) {
             InterviewSnapshot latest = reload(snapshot);
             throw new InterviewServiceException(
@@ -118,6 +115,7 @@ public final class InterviewService {
                 generated.skillTags(),
                 generated.evidenceIds(),
                 now);
+        requirePublication(prepared, snapshot);
         boolean added = repository.addMainQuestion(
                 snapshot.session().id(),
                 userId,
@@ -127,7 +125,9 @@ public final class InterviewService {
         if (!added) {
             return reloadOrConflict(snapshot);
         }
-        return reloadOrConflict(snapshot);
+        var latest = reloadOrConflict(snapshot);
+        if (latest.questions().stream().anyMatch(q -> q.id().equals(question.id()))) remember(prepared, latest);
+        return latest;
     }
 
     public InterviewSnapshot current(String userId) {
@@ -176,14 +176,19 @@ public final class InterviewService {
                 questionId);
 
         InterviewAiContracts.AnswerEvaluation evaluation;
+        PreparedInterviewTurn<InterviewAiContracts.AnswerEvaluation> prepared;
         try {
             InterviewSnapshot answerSnapshot = snapshot;
-            evaluation = withInterviewTokenUsageContext(
+            prepared = withInterviewTokenUsageContext(
                     answerSnapshot,
-                    () -> answerEvaluator.evaluate(
+                    () -> questionTurn.prepareAnswer(
                             answerSnapshot,
                             question,
-                            answerText));
+                            answerText,
+                            question.followUpNumber() < maxFollowUps));
+            evaluation = prepared.value();
+            if (evaluation.decision() == InterviewAnswer.Decision.FOLLOW_UP
+                    && question.followUpNumber() < maxFollowUps) requirePublication(prepared, snapshot);
         } catch (RuntimeException exception) {
             throw new InterviewServiceException(
                     InterviewServiceException.Kind.AI_UNAVAILABLE,
@@ -212,9 +217,10 @@ public final class InterviewService {
                     question.followUpNumber() + 1,
                     question.id(),
                     evaluation.followUpQuestion(),
-                    evaluation.abilityTags(),
-                    question.evidenceIds(),
+                    prepared.questionTags(),
+                    prepared.evidenceIds(),
                     now);
+            requirePublication(prepared, snapshot);
             boolean changed = repository.recordAnswerAndFollowUp(
                     interviewId,
                     userId,
@@ -222,7 +228,10 @@ public final class InterviewService {
                     answer,
                     followUp,
                     now);
-            return reloadOrConflict(snapshot);
+            var latest = reloadOrConflict(snapshot);
+            if (changed && latest.questions().stream().anyMatch(q -> q.id().equals(followUp.id()))
+                    && latest.answers().stream().anyMatch(a -> a.id().equals(answer.id()))) remember(prepared, latest);
+            return latest;
         }
 
         if (question.mainQuestionNumber() < maxMainQuestions) {
@@ -235,6 +244,8 @@ public final class InterviewService {
             if (!changed) {
                 return reloadOrConflict(snapshot);
             }
+            var latest = reloadOrConflict(snapshot);
+            if (latest.answers().stream().anyMatch(a -> a.id().equals(answer.id()))) remember(prepared, latest);
             return createOrResume(
                     userId,
                     snapshot.session().direction(),
@@ -250,7 +261,32 @@ public final class InterviewService {
         if (!changed) {
             return reloadOrConflict(snapshot);
         }
+        var latest = reloadOrConflict(snapshot);
+        if (latest.answers().stream().anyMatch(a -> a.id().equals(answer.id()))) remember(prepared, latest);
         return finish(userId, interviewId);
+    }
+
+    private void requirePublication(PreparedInterviewTurn<?> prepared,
+            InterviewSnapshot snapshot) {
+        try {
+            prepared.publicationBudget().orElseThrow().requireOpen();
+        } catch (RuntimeException failure) {
+            throw new InterviewServiceException(InterviewServiceException.Kind.AI_UNAVAILABLE,
+                    AI_UNAVAILABLE, reload(snapshot), failure);
+        }
+    }
+
+    private void remember(PreparedInterviewTurn<?> prepared,
+            InterviewSnapshot snapshot) {
+        try {
+            withInterviewTokenUsageContext(snapshot, () -> {
+                prepared.afterCommit().accept(snapshot);
+                return null;
+            });
+        }
+        catch (RuntimeException failure) {
+            org.slf4j.LoggerFactory.getLogger(InterviewService.class).warn("Interview committed memory update failed");
+        }
     }
 
     public InterviewSnapshot finish(String userId, UUID interviewId) {

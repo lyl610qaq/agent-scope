@@ -104,7 +104,7 @@ class AgenticAuthenticatedInterviewFlowTest {
                         List.copyOf(targets.values()),
                         6);
         AtomicLong ids = new AtomicLong(20_000);
-        InterviewService service = new InterviewService(
+        InterviewService service = com.example.demoscope.testsupport.interview.QuestionTurnFixtures.service(
                 repository,
                 new AgenticInterviewQuestionGenerator(orchestrator),
                 new AgenticInterviewAnswerEvaluator(orchestrator),

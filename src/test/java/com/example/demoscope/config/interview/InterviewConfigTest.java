@@ -65,10 +65,9 @@ class InterviewConfigTest {
                     assertThat(context).hasSingleBean(InterviewRepository.class);
                     assertThat(context).hasSingleBean(
                             InterviewEvidenceProvider.class);
-                    assertThat(context).hasSingleBean(
-                            InterviewQuestionGenerator.class);
-                    assertThat(context).hasSingleBean(
-                            InterviewAnswerEvaluator.class);
+                    assertThat(context).hasSingleBean(com.example.demoscope.domain.interview.InterviewQuestionTurn.class);
+                    assertThat(context).doesNotHaveBean(InterviewQuestionGenerator.class);
+                    assertThat(context).doesNotHaveBean(InterviewAnswerEvaluator.class);
                     assertThat(context).hasSingleBean(
                             InterviewReportGenerator.class);
                     assertThat(context).hasSingleBean(
@@ -90,12 +89,8 @@ class InterviewConfigTest {
                     assertThat(context).hasBean("javaSkillAgent");
                     assertThat(context).hasBean("scoreAgent");
                     assertThat(context).hasSingleBean(ScoreReviewAgent.class);
-                    assertThat(context.getBean(InterviewQuestionGenerator.class))
-                            .isInstanceOf(
-                                    AgenticInterviewQuestionGenerator.class);
-                    assertThat(context.getBean(InterviewAnswerEvaluator.class))
-                            .isInstanceOf(
-                                    AgenticInterviewAnswerEvaluator.class);
+                    assertThat(context.getBean(com.example.demoscope.domain.interview.InterviewQuestionTurn.class))
+                            .isInstanceOf(com.example.demoscope.biz.interview.question.InterviewQuestionTurnBiz.class);
                     assertThat(context.getBean(InterviewReportGenerator.class))
                             .isInstanceOf(
                                     ScoreReviewBiz.class);
@@ -185,8 +180,8 @@ class InterviewConfigTest {
         }
 
         @Bean
-        ChatTextModel chatTextModel() {
-            return mock(ChatTextModel.class);
+        com.example.demoscope.common.llm.AgentScopeChatTextModel chatTextModel() {
+            return mock(com.example.demoscope.common.llm.AgentScopeChatTextModel.class);
         }
 
         @Bean

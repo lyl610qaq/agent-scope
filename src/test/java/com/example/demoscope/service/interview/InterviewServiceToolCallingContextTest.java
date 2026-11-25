@@ -47,7 +47,7 @@ class InterviewServiceToolCallingContextTest {
                     List.of("JAVA"),
                     List.of());
         });
-        InterviewService service = new InterviewService(
+        InterviewService service = com.example.demoscope.testsupport.interview.QuestionTurnFixtures.service(
                 repository,
                 generator,
                 mock(InterviewAnswerEvaluator.class),

@@ -78,7 +78,7 @@ public class AgentMemoryConfig {
     }
 
     @Bean
-    StreamingChatTextModel chatTextModel(
+    AgentScopeChatTextModel chatTextModel(
             @Value("${agentscope.openai.api-key:}") String apiKey,
             @Value("${agentscope.openai.model-name:Pro/zai-org/GLM-4.7}") String modelName,
             @Value("${agentscope.openai.base-url:}") String baseUrl,
