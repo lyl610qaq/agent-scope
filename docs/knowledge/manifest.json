@@ -16,7 +16,8 @@
         "src/test/java/com/example/demoscope/service/chat/OpenAiAgentChatServiceMemoryTest.java",
         "src/test/java/com/example/demoscope/service/chat/OpenAiAgentChatServiceToolCallingTest.java",
         "src/test/java/com/example/demoscope/service/chat/StreamingAgentChatServiceTest.java"
-      ]
+      ],
+      "summary": "HTTP 与 WebSocket 提供聊天入口；OpenAiAgentChatService 组织记忆、证据和工具模型调用。流式输出与最终答案的记录需结合测试核对。"
     },
     {
       "id": "interview",
@@ -31,7 +32,8 @@
         "src/test/java/com/example/demoscope/service/interview/InterviewServiceAnswerTest.java",
         "src/test/java/com/example/demoscope/service/interview/InterviewServiceCreationTest.java",
         "src/test/java/com/example/demoscope/service/interview/InterviewServiceFinishTest.java"
-      ]
+      ],
+      "summary": "InterviewService 负责面试会话、回答和候选提交；InterviewStreamingFacade 连接业务结果与流式呈现。候选审核通过后才能发布。"
     },
     {
       "id": "question-review",
@@ -46,7 +48,8 @@
         "src/test/java/com/example/demoscope/biz/interview/question/QuestionReviewAcceptanceTest.java",
         "src/test/java/com/example/demoscope/biz/interview/question/QuestionReviewBizTest.java",
         "src/test/java/com/example/demoscope/biz/interview/question/QuestionReviewEvidenceSupplierTest.java"
-      ]
+      ],
+      "summary": "InterviewQuestionTurnBiz 连接主问题与追问审核；QuestionReviewBiz 处理审核修订，QuestionSimilarity 计算候选相似度。相似度不是审核通过的唯一依据。"
     },
     {
       "id": "evidence-rag",
@@ -56,11 +59,11 @@
         "src/main/java/com/example/demoscope/biz/rag/RagKnowledgeTool.java"
       ],
       "tests": [
-        "src/test/java/com/example/demoscope/biz/evidence/ComponentEvidenceToolTest.java",
         "src/test/java/com/example/demoscope/biz/evidence/ComponentMatcherTest.java",
         "src/test/java/com/example/demoscope/biz/evidence/EvidenceAnalysisPipelineTest.java",
         "src/test/java/com/example/demoscope/biz/evidence/EvidenceAnalysisPromptBuilderTest.java"
-      ]
+      ],
+      "summary": "EvidenceAnalysisPipeline 对原始证据归一化、规则筛选、模型分析及结果验证；RagKnowledgeTool 提供检索材料。检索命中不等于断言已获证实。"
     },
     {
       "id": "tools",
@@ -73,7 +76,8 @@
         "src/test/java/com/example/demoscope/biz/tool/FunctionToolRegistryTest.java",
         "src/test/java/com/example/demoscope/biz/tool/ToolCallingModelServiceTest.java",
         "src/test/java/com/example/demoscope/biz/tool/ToolEvidenceBatchMapperTest.java"
-      ]
+      ],
+      "summary": "ToolCallingModelService 组织模型的函数工具调用；调用上下文和结果记录用于关联当前用户与业务请求。具体调用限制从源码核对。"
     },
     {
       "id": "memory",
@@ -83,7 +87,8 @@
       ],
       "tests": [
         "src/test/java/com/example/demoscope/service/memory/MemoryOrchestratorTest.java"
-      ]
+      ],
+      "summary": "MemoryOrchestrator 组织短期与长期记忆的读取和更新。记忆的用户隔离、提取和写入失败行为由对应实现和测试约束。"
     },
     {
       "id": "auth-runtime",
@@ -94,7 +99,8 @@
       ],
       "tests": [
         "src/test/java/com/example/demoscope/service/user/UserAuthServiceTest.java"
-      ]
+      ],
+      "summary": "UserAuthService 提供用户注册、登录与会话业务；AgentRuntimeConfigService 提供运行配置。Wiki 只描述配置职责，不复制敏感值。"
     },
     {
       "id": "build-storage",
@@ -106,7 +112,8 @@
         "src/main/resources/interview-schema.sql",
         "src/main/resources/user-schema.sql"
       ],
-      "tests": []
+      "tests": [],
+      "summary": "pom.xml 声明 Java 17 源码目标与 Spring Boot 4.0.6；Maven wrapper 固定构建工具版本，SQL 文件定义已跟踪的持久化结构。"
     }
   ],
   "exclude": [
