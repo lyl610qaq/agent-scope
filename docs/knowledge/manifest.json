@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "repoId": "1241265782",
+  "overviewPage": "concepts/project-overview",
+  "modules": [
+    {
+      "id": "chat-streaming",
+      "title": "聊天与流式输出",
+      "sources": [
+        "src/main/java/com/example/demoscope/controller/chat/AgentChatController.java",
+        "src/main/java/com/example/demoscope/controller/chat/ChatWebSocketHandler.java",
+        "src/main/java/com/example/demoscope/service/chat/OpenAiAgentChatService.java"
+      ],
+      "tests": [
+        "src/test/java/com/example/demoscope/service/chat/ChatEvidenceTestFixtures.java",
+        "src/test/java/com/example/demoscope/service/chat/OpenAiAgentChatServiceMemoryTest.java",
+        "src/test/java/com/example/demoscope/service/chat/OpenAiAgentChatServiceToolCallingTest.java",
+        "src/test/java/com/example/demoscope/service/chat/StreamingAgentChatServiceTest.java"
+      ]
+    },
+    {
+      "id": "interview",
+      "title": "面试编排",
+      "sources": [
+        "src/main/java/com/example/demoscope/controller/interview/InterviewController.java",
+        "src/main/java/com/example/demoscope/service/interview/InterviewService.java",
+        "src/main/java/com/example/demoscope/service/interview/InterviewStreamingFacade.java"
+      ],
+      "tests": [
+        "src/test/java/com/example/demoscope/service/interview/InterviewReviewedPublicationTest.java",
+        "src/test/java/com/example/demoscope/service/interview/InterviewServiceAnswerTest.java",
+        "src/test/java/com/example/demoscope/service/interview/InterviewServiceCreationTest.java",
+        "src/test/java/com/example/demoscope/service/interview/InterviewServiceFinishTest.java"
+      ]
+    },
+    {
+      "id": "question-review",
+      "title": "问题审核",
+      "sources": [
+        "src/main/java/com/example/demoscope/biz/interview/question/InterviewQuestionTurnBiz.java",
+        "src/main/java/com/example/demoscope/biz/interview/question/QuestionReviewBiz.java",
+        "src/main/java/com/example/demoscope/biz/interview/question/QuestionSimilarity.java"
+      ],
+      "tests": [
+        "src/test/java/com/example/demoscope/biz/interview/question/InterviewQuestionTurnBizTest.java",
+        "src/test/java/com/example/demoscope/biz/interview/question/QuestionReviewAcceptanceTest.java",
+        "src/test/java/com/example/demoscope/biz/interview/question/QuestionReviewBizTest.java",
+        "src/test/java/com/example/demoscope/biz/interview/question/QuestionReviewEvidenceSupplierTest.java"
+      ]
+    },
+    {
+      "id": "evidence-rag",
+      "title": "证据与检索",
+      "sources": [
+        "src/main/java/com/example/demoscope/biz/evidence/EvidenceAnalysisPipeline.java",
+        "src/main/java/com/example/demoscope/biz/rag/RagKnowledgeTool.java"
+      ],
+      "tests": [
+        "src/test/java/com/example/demoscope/biz/evidence/ComponentEvidenceToolTest.java",
+        "src/test/java/com/example/demoscope/biz/evidence/ComponentMatcherTest.java",
+        "src/test/java/com/example/demoscope/biz/evidence/EvidenceAnalysisPipelineTest.java",
+        "src/test/java/com/example/demoscope/biz/evidence/EvidenceAnalysisPromptBuilderTest.java"
+      ]
+    },
+    {
+      "id": "tools",
+      "title": "工具调用",
+      "sources": [
+        "src/main/java/com/example/demoscope/biz/tool/ToolCallingModelService.java"
+      ],
+      "tests": [
+        "src/test/java/com/example/demoscope/biz/tool/ConfiguredEvidenceRequirementPolicyTest.java",
+        "src/test/java/com/example/demoscope/biz/tool/FunctionToolRegistryTest.java",
+        "src/test/java/com/example/demoscope/biz/tool/ToolCallingModelServiceTest.java",
+        "src/test/java/com/example/demoscope/biz/tool/ToolEvidenceBatchMapperTest.java"
+      ]
+    },
+    {
+      "id": "memory",
+      "title": "记忆管理",
+      "sources": [
+        "src/main/java/com/example/demoscope/service/memory/MemoryOrchestrator.java"
+      ],
+      "tests": [
+        "src/test/java/com/example/demoscope/service/memory/MemoryOrchestratorTest.java"
+      ]
+    },
+    {
+      "id": "auth-runtime",
+      "title": "身份与运行配置",
+      "sources": [
+        "src/main/java/com/example/demoscope/service/user/UserAuthService.java",
+        "src/main/java/com/example/demoscope/service/runtime/AgentRuntimeConfigService.java"
+      ],
+      "tests": [
+        "src/test/java/com/example/demoscope/service/user/UserAuthServiceTest.java"
+      ]
+    },
+    {
+      "id": "build-storage",
+      "title": "构建与存储",
+      "sources": [
+        "pom.xml",
+        ".mvn/wrapper/maven-wrapper.properties",
+        "src/main/resources/schema.sql",
+        "src/main/resources/interview-schema.sql",
+        "src/main/resources/user-schema.sql"
+      ],
+      "tests": []
+    }
+  ],
+  "exclude": [
+    "**/*.properties",
+    ".env*",
+    "config/**",
+    "data/**",
+    "target/**"
+  ]
+}
