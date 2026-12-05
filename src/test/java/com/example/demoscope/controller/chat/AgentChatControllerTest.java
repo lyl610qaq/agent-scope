@@ -92,6 +92,20 @@ class AgentChatControllerTest {
     }
 
     @Test
+    void previewChatSendButtonUsesRedBackground() throws Exception {
+        mockMvc.perform(get("/index.html"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "--action: #dc2626")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "--action-deep: #b91c1c")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "background: var(--action)")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "background: var(--action-deep)")));
+    }
+
+    @Test
     void chatRejectsBlankMessage() throws Exception {
         mockMvc.perform(post("/api/chat")
                         .contentType(MediaType.APPLICATION_JSON)
