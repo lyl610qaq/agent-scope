@@ -7,6 +7,7 @@ import com.example.demoscope.domain.interview.*;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -14,13 +15,17 @@ import java.util.function.Supplier;
 public final class QuestionReviewExecutor implements AutoCloseable {
     private static final ThreadLocal<Boolean> WORKER = new ThreadLocal<>();
     private final ThreadPoolExecutor executor;
+    private final Semaphore slots;
     private final Set<QuestionReviewBudget> active = ConcurrentHashMap.newKeySet();
 
     public QuestionReviewExecutor(int concurrency) {
         if (concurrency < 1 || concurrency > 32) throw new IllegalArgumentException("invalid concurrency");
         var sequence = new AtomicInteger();
+        // A completed Future can wake its caller before the worker polls for its next task.
+        // Buffer that handoff, but never admit more reviews than there are workers.
+        slots = new Semaphore(concurrency);
         executor = new ThreadPoolExecutor(concurrency, concurrency, 0, TimeUnit.SECONDS,
-                new SynchronousQueue<>(), task -> {
+                new ArrayBlockingQueue<>(concurrency), task -> {
                     var thread = new Thread(task, "question-review-" + sequence.incrementAndGet());
                     thread.setDaemon(true);
                     return thread;
@@ -37,12 +42,20 @@ public final class QuestionReviewExecutor implements AutoCloseable {
         var original = ToolCallContextHolder.current();
         var context = new ToolCallContext(original.userId(), original.conversationId(), original.businessType(),
                 original.businessId(), original.toolCallId(), safeEvents(original.eventSink(), budget));
+        if (!slots.tryAcquire()) {
+            budget.cancel();
+            throw new QuestionReviewFailure(QuestionReviewCode.UPSTREAM_UNAVAILABLE);
+        }
+        var claimed = new AtomicBoolean();
         active.add(budget);
         Future<T> future = null;
         try {
             future = executor.submit(() -> {
+                if (!claimed.compareAndSet(false, true))
+                    throw new QuestionReviewFailure(QuestionReviewCode.BUDGET_EXHAUSTED);
                 WORKER.set(true);
                 try {
+                    budget.requireOpen();
                     return TokenUsageContextHolder.callWithContext(usage, () ->
                             ModelCallPurposeContextHolder.callWithPurpose(purpose, () -> {
                                 var result = new AtomicReference<T>();
@@ -55,7 +68,10 @@ public final class QuestionReviewExecutor implements AutoCloseable {
                                         .callWithContext(metadata.get(), work);
                                 return work.get();
                             }));
-                } finally { WORKER.remove(); }
+                } finally {
+                    WORKER.remove();
+                    slots.release();
+                }
             });
             T value = future.get(budget.remaining().toNanos(), TimeUnit.NANOSECONDS);
             budget.requireOpen();
@@ -64,7 +80,7 @@ public final class QuestionReviewExecutor implements AutoCloseable {
             Thread.currentThread().interrupt();
             budget.cancel();
             throw new QuestionReviewFailure(QuestionReviewCode.BUDGET_EXHAUSTED);
-        } catch (TimeoutException ex) {
+        } catch (TimeoutException | CancellationException ex) {
             budget.cancel();
             throw new QuestionReviewFailure(QuestionReviewCode.BUDGET_EXHAUSTED);
         } catch (ExecutionException ex) {
@@ -75,6 +91,8 @@ public final class QuestionReviewExecutor implements AutoCloseable {
             throw new QuestionReviewFailure(QuestionReviewCode.UPSTREAM_UNAVAILABLE);
         } finally {
             if (future != null && !future.isDone()) { budget.cancel(); future.cancel(true); }
+            // Rejection or cancellation before start leaves the permit with the caller.
+            if (claimed.compareAndSet(false, true)) slots.release();
             active.remove(budget);
         }
     }
@@ -112,5 +130,10 @@ public final class QuestionReviewExecutor implements AutoCloseable {
             }
         };
     }
-    public void close() { active.forEach(QuestionReviewBudget::cancel); executor.shutdownNow(); }
+    public void close() {
+        active.forEach(QuestionReviewBudget::cancel);
+        for (Runnable pending : executor.shutdownNow()) {
+            if (pending instanceof Future<?> future) future.cancel(false);
+        }
+    }
 }
