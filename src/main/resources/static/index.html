@@ -13,6 +13,8 @@
             --muted: #596574;
             --accent: #2563eb;
             --accent-deep: #1d4ed8;
+            --chat-send-bg: #2563eb;
+            --chat-send-bg-hover: #1d4ed8;
             --line: #d8dee6;
             --soft: #f6f8fa;
             --shadow: 0 10px 30px rgba(23, 32, 42, 0.08);
@@ -143,6 +145,14 @@
             background: var(--accent-deep);
         }
 
+        .send-button {
+            background: var(--chat-send-bg);
+        }
+
+        .send-button:hover {
+            background: var(--chat-send-bg-hover);
+        }
+
         button:disabled {
             cursor: wait;
             opacity: 0.75;
@@ -242,7 +252,7 @@
                 <textarea id="prompt" placeholder="输入你的问题">请用一段话介绍 AgentScope Java。</textarea>
             </div>
             <div class="actions">
-                <button id="send" type="button">发送</button>
+                <button id="send" class="send-button" type="button">发送</button>
                 <span id="status" class="status">就绪</span>
             </div>
         </div>
