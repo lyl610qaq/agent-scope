@@ -9,3 +9,4 @@
 模型仅先读取概览，再按需获取模块和证据；工具结果保留快照、来源提交和行号。生成内容不代替当前代码和真实检查结果。评测使用独立标注的可观察执行记录，算法不自行证明技术事实。
 
 设计和实施入口见[总览](../superpowers/plans/2026-12-04-agent-scope-wiki-issues.md)。
+评测与验收：[评测说明](evaluation/README.md) 与 [Wiki 与 Issue 验收记录](../operations/wiki-issue-acceptance.md)。
