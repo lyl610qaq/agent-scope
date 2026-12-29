@@ -9,7 +9,8 @@
       "sources": [
         "src/main/java/com/example/demoscope/controller/chat/AgentChatController.java",
         "src/main/java/com/example/demoscope/controller/chat/ChatWebSocketHandler.java",
-        "src/main/java/com/example/demoscope/service/chat/OpenAiAgentChatService.java"
+        "src/main/java/com/example/demoscope/service/chat/OpenAiAgentChatService.java",
+        "src/main/java/com/example/demoscope/service/chat/StreamingAgentChatService.java"
       ],
       "tests": [
         "src/test/java/com/example/demoscope/service/chat/ChatEvidenceTestFixtures.java",
@@ -17,7 +18,7 @@
         "src/test/java/com/example/demoscope/service/chat/OpenAiAgentChatServiceToolCallingTest.java",
         "src/test/java/com/example/demoscope/service/chat/StreamingAgentChatServiceTest.java"
       ],
-      "summary": "HTTP 与 WebSocket 提供聊天入口；OpenAiAgentChatService 组织记忆、证据和工具模型调用。流式输出与最终答案的记录需结合测试核对。"
+      "summary": "HTTP 与 WebSocket 提供聊天入口；OpenAiAgentChatService 组织记忆、证据和工具模型调用。StreamingAgentChatService 通过 onDelta 传递增量，在 generateStream 成功返回后调用 recordTurn 记录完整回答。流式生成抛出异常时不会记录该轮。"
     },
     {
       "id": "interview",
