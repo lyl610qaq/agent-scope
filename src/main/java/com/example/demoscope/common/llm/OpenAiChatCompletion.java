@@ -15,4 +15,8 @@ public record OpenAiChatCompletion(
         }
         toolCalls = List.copyOf(Objects.requireNonNull(toolCalls, "toolCalls"));
     }
+
+    public boolean hasToolCalls() {
+        return !toolCalls.isEmpty();
+    }
 }
